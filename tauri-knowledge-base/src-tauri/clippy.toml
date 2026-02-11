@@ -1,0 +1,47 @@
+# Clippy 代码检查配置
+
+# 允许的最大复杂度
+too-many-arguments-threshold = 8
+
+# 允许的最大嵌套块数
+excessive-nesting-threshold = 5
+
+# 允许的最大 match 分支数
+too-many-lines-threshold = 200
+
+# 允许的最大函数参数数
+type-complexity-threshold = 500
+
+# 允许的最大 trait 对象数
+max-trait-bounds = 10
+
+# 允许的最大 panic 调用数
+allow-panic-in-tests = true
+
+# 允许的最大 unwrap 调用数
+allow-unwrap-in-tests = true
+
+# 允许的最大 expect 调用数
+allow-expect-in-tests = true
+
+# 允许的最大 dbg 调用数
+allow-dbg-in-tests = true
+
+# 允许的最大 print 调用数
+allow-print-in-tests = true
+
+# 认知复杂度阈值
+cognitive-complexity-threshold = 30
+
+# 最大结构体布尔字段数
+max-struct-bools = 3
+
+# 最大函数布尔参数数
+max-fn-params-bools = 3
+
+# 最小标识符字符数
+min-ident-chars-threshold = 1
+
+# 文档有效标识符
+doc-valid-idents = ["Tauri", "VuePress", "Markdown", "Git", "WebView", "IPC"]
+

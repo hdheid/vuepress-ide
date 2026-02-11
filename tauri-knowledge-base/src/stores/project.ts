@@ -51,7 +51,7 @@ export const useProjectStore = defineStore('project', () => {
    */
   const addRecentProject = (project: RecentProject) => {
     // 移除已存在的相同路径项目
-    recentProjects.value = recentProjects.value.filter(p => p.path !== project.path)
+    recentProjects.value = recentProjects.value.filter((p) => p.path !== project.path)
     // 添加到列表开头
     recentProjects.value.unshift(project)
     // 只保留最多 10 个最近项目

@@ -90,7 +90,10 @@ export const useEditorStore = defineStore('editor', () => {
   const updateStats = () => {
     charCount.value = content.value.length
     // 简单的字数统计：按空格分割
-    const words = content.value.trim().split(/\s+/).filter(w => w.length > 0)
+    const words = content.value
+      .trim()
+      .split(/\s+/)
+      .filter((w) => w.length > 0)
     wordCount.value = words.length
   }
 

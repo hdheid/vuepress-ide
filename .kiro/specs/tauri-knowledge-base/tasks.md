@@ -20,7 +20,7 @@
   - [x] 1.3 配置 Pinia 状态管理
     - 创建 `src/stores` 目录
     - 配置 Pinia 实例
-  - [ ] 1.4 配置代码规范
+  - [x] 1.4 配置代码规范
     - 配置 ESLint
     - 配置 Prettier
     - 配置 Rust Clippy

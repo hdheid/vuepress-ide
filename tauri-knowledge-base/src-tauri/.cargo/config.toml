@@ -1,0 +1,16 @@
+# Rust 编译器和工具配置
+
+[build]
+# 使用 Clippy 进行代码检查
+rustflags = ["-W", "clippy::all"]
+
+[alias]
+# 添加便捷命令别名
+# 运行 Clippy 检查
+clippy = "clippy-all -- -D warnings"
+# 运行 Clippy 检查（允许警告）
+clippy-warn = "clippy-all"
+# 格式化代码
+fmt = "fmt --all"
+# 检查代码格式
+fmt-check = "fmt --all -- --check"

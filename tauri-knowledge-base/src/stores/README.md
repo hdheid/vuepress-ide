@@ -38,7 +38,7 @@ export default {
       editorStore,
       environmentStore,
     }
-  }
+  },
 }
 ```
 
@@ -60,7 +60,7 @@ export default {
       hasProject,
       projectName,
     }
-  }
+  },
 }
 ```
 
