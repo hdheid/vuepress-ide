@@ -1,12 +1,9 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
+import { EnvironmentService, type PackageManagerInfo } from '../services/environment'
 
-// 包管理器信息接口
-export interface PackageManagerInfo {
-  name: string
-  version: string
-  installed: boolean
-}
+// 导出包管理器信息接口
+export type { PackageManagerInfo }
 
 // 环境 Store - 管理系统环境检测结果
 export const useEnvironmentStore = defineStore('environment', () => {
@@ -70,6 +67,93 @@ export const useEnvironmentStore = defineStore('environment', () => {
     error.value = null
   }
 
+  /**
+   * 检查环境 - 调用 EnvironmentService 进行完整的环境检测
+   * 这是主要的环境检测方法，会检测 Node.js 和所有包管理器
+   */
+  const checkEnvironment = async () => {
+    setChecking(true)
+    setError(null)
+
+    try {
+      // 调用 EnvironmentService 检查所有环境
+      const envInfo = await EnvironmentService.checkAllEnvironments()
+
+      // 更新 Node.js 信息
+      setNodeVersion(envInfo.nodeVersion, envInfo.nodeInstalled)
+
+      // 确定使用哪个包管理器（优先 pnpm）
+      if (envInfo.pnpm?.installed) {
+        setPackageManager('pnpm', envInfo.pnpm.version)
+      } else if (envInfo.npm?.installed) {
+        setPackageManager('npm', envInfo.npm.version)
+      } else {
+        // 如果都没安装，清空包管理器信息
+        packageManager.value = null
+        packageManagerVersion.value = null
+      }
+    } catch (err) {
+      const errorMsg = err instanceof Error ? err.message : '环境检测失败'
+      setError(errorMsg)
+      console.error('环境检测错误:', err)
+    } finally {
+      setChecking(false)
+    }
+  }
+
+  /**
+   * 检查 Node.js 是否已安装
+   * @returns 返回 true 表示已安装
+   */
+  const checkNodejs = async (): Promise<boolean> => {
+    try {
+      const installed = await EnvironmentService.checkNodejs()
+      nodeInstalled.value = installed
+      return installed
+    } catch (err) {
+      const errorMsg = err instanceof Error ? err.message : '检查 Node.js 失败'
+      setError(errorMsg)
+      return false
+    }
+  }
+
+  /**
+   * 获取 Node.js 版本
+   * @returns 返回版本号字符串
+   */
+  const getNodejsVersion = async (): Promise<string | null> => {
+    try {
+      const version = await EnvironmentService.getNodejsVersion()
+      nodeVersion.value = version
+      return version
+    } catch (err) {
+      const errorMsg = err instanceof Error ? err.message : '获取 Node.js 版本失败'
+      setError(errorMsg)
+      return null
+    }
+  }
+
+  /**
+   * 检查指定的包管理器
+   * @param manager 包管理器名称
+   * @returns 返回包管理器信息
+   */
+  const checkPackageManager = async (
+    manager: 'npm' | 'pnpm'
+  ): Promise<PackageManagerInfo | null> => {
+    try {
+      const info = await EnvironmentService.checkPackageManager(manager)
+      if (info.installed) {
+        setPackageManager(manager, info.version)
+      }
+      return info
+    } catch (err) {
+      const errorMsg = err instanceof Error ? err.message : `检查 ${manager} 失败`
+      setError(errorMsg)
+      return null
+    }
+  }
+
   return {
     // 状态
     nodeVersion,
@@ -87,5 +171,9 @@ export const useEnvironmentStore = defineStore('environment', () => {
     setChecking,
     setError,
     reset,
+    checkEnvironment,
+    checkNodejs,
+    getNodejsVersion,
+    checkPackageManager,
   }
 })

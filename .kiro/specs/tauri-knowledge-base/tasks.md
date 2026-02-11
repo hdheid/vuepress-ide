@@ -43,7 +43,7 @@
     - **属性 2: 版本信息显示完整性**
     - **验证需求: 1.6, 1.8**
   
-  - [ ] 2.4 实现前端 EnvironmentService
+  - [x] 2.4 实现前端 EnvironmentService
     - 封装环境检测 IPC 调用
     - 实现 EnvironmentStore
     - _需求: 1.1, 1.5, 1.7_

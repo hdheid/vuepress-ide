@@ -131,11 +131,45 @@ export default {
   - `environmentInfo` - 环境信息对象
 
 - **方法**:
+  - `checkEnvironment()` - 执行完整的环境检测（推荐使用）
+  - `checkNodejs()` - 只检查 Node.js
+  - `getNodejsVersion()` - 获取 Node.js 版本
+  - `checkPackageManager(manager)` - 检查指定的包管理器
   - `setNodeVersion(version, installed)` - 设置 Node.js 版本
   - `setPackageManager(manager, version)` - 设置包管理器
   - `setChecking(checking)` - 设置检查状态
   - `setError(error)` - 设置错误信息
   - `reset()` - 重置环境信息
+
+- **使用示例**:
+
+```typescript
+import { useEnvironmentStore } from '@/stores'
+
+const envStore = useEnvironmentStore()
+
+// 执行完整的环境检测
+await envStore.checkEnvironment()
+
+// 检查环境状态
+if (!envStore.nodeInstalled) {
+  alert('请先安装 Node.js')
+} else {
+  console.log('Node.js 版本:', envStore.nodeVersion)
+  console.log('包管理器:', envStore.packageManager)
+}
+
+// 在模板中使用
+<template>
+  <div v-if="envStore.isChecking">正在检测环境...</div>
+  <div v-else-if="envStore.error">错误: {{ envStore.error }}</div>
+  <div v-else>
+    <p>Node.js: {{ envStore.nodeVersion || '未安装' }}</p>
+    <p>包管理器: {{ envStore.packageManager }} {{ envStore.packageManagerVersion }}</p>
+    <p>状态: {{ envStore.isReady ? '就绪' : '未就绪' }}</p>
+  </div>
+</template>
+```
 
 ## 最佳实践
 
