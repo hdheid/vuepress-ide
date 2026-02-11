@@ -29,7 +29,7 @@
   - _需求: 所有需求的基础_
 
 - [ ] 2. 环境检测模块
-  - [ ] 2.1 实现 Rust 环境检测命令
+  - [x] 2.1 实现 Rust 环境检测命令
     - 实现 `check_nodejs()` 命令
     - 实现 `get_nodejs_version()` 命令
     - 实现 `check_package_manager()` 命令

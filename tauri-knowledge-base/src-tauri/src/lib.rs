@@ -1,3 +1,8 @@
+// 环境检测模块
+mod environment;
+
+use environment::{check_nodejs, get_nodejs_version, check_package_manager};
+
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 #[tauri::command]
 fn greet(name: &str) -> String {
@@ -8,7 +13,12 @@ fn greet(name: &str) -> String {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet])
+        .invoke_handler(tauri::generate_handler![
+            greet,
+            check_nodejs,
+            get_nodejs_version,
+            check_package_manager
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
