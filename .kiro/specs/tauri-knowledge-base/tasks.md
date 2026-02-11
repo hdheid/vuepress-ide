@@ -24,7 +24,7 @@
     - 配置 ESLint
     - 配置 Prettier
     - 配置 Rust Clippy
-  - [ ] 1.5 验证项目启动
+  - [x] 1.5 验证项目启动
     - 运行 `pnpm tauri dev` 确保项目正常启动
   - _需求: 所有需求的基础_
 
