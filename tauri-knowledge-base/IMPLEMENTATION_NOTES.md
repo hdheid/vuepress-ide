@@ -167,3 +167,291 @@ async fn check_package_manager(manager: String) -> Result<PackageManagerInfo, St
 4. `src/services/README.md` - 服务层文档（新建）
 5. `src/stores/README.md` - Store 文档（更新）
 6. `src/examples/environment-usage.ts` - 使用示例（新建）
+
+
+---
+
+## 任务 2.5: 实现环境检测 UI ✅
+
+### 完成内容
+
+1. **NodejsNotInstalledDialog 组件** (`src/components/NodejsNotInstalledDialog.vue`)
+   - ✅ 创建了 Node.js 未安装提示对话框
+   - ✅ 使用 Naive UI 的 Modal 组件
+   - ✅ 提供了 Node.js 官网下载链接
+   - ✅ 实现了"重新检测"功能
+   - ✅ 实现了"退出应用"功能（使用 @tauri-apps/plugin-process）
+   - ✅ 对话框不可通过 ESC 或点击遮罩关闭（强制用户处理）
+   - ✅ 包含友好的提示信息和推荐说明
+
+2. **StatusBar 组件** (`src/components/StatusBar.vue`)
+   - ✅ 创建了底部状态栏组件
+   - ✅ 显示 Node.js 版本信息（带图标）
+   - ✅ 显示包管理器类型和版本（npm/pnpm，带图标）
+   - ✅ 显示环境检测加载状态
+   - ✅ 响应式设计，支持深色模式
+   - ✅ 使用自定义 SVG 图标（Node.js 和包管理器）
+
+3. **App.vue 集成**
+   - ✅ 集成了 NodejsNotInstalledDialog 组件
+   - ✅ 集成了 StatusBar 组件
+   - ✅ 在应用启动时自动执行环境检测
+   - ✅ 根据检测结果显示相应的 UI 状态
+   - ✅ 实现了重新检测功能
+   - ✅ 更新了应用布局（flex 布局，状态栏固定在底部）
+
+4. **依赖和配置**
+   - ✅ 安装了 `@tauri-apps/plugin-process` 插件
+   - ✅ 更新了 Rust Cargo.toml 配置
+   - ✅ 在 Rust lib.rs 中注册了 process 插件
+   - ⚠️ 需要手动更新 `src-tauri/capabilities/default.json` 添加 `"process:default"` 权限
+
+### 技术实现
+
+#### NodejsNotInstalledDialog 组件
+
+**功能特点**:
+
+- 使用 Naive UI 的 `n-modal` 组件，preset 为 "dialog"
+- 警告类型（type="warning"），带图标
+- 不可关闭（`:mask-closable="false"` 和 `:close-on-esc="false"`）
+- 提供外部链接到 Node.js 官网
+- 两个操作按钮：
+  - "重新检测"：触发 `recheck` 事件
+  - "退出应用"：调用 Tauri process 插件的 `exit()` 方法
+
+**Props**:
+
+```typescript
+interface Props {
+  visible: boolean // 控制对话框显示/隐藏
+}
+```
+
+**Events**:
+
+```typescript
+emit('recheck') // 用户点击重新检测
+emit('close') // 退出失败时的回退
+```
+
+#### StatusBar 组件
+
+**功能特点**:
+
+- 固定在应用底部，高度 24px
+- 左右分栏布局（预留左侧用于文件信息）
+- 右侧显示环境信息：
+  - Node.js 版本（带 Node.js 图标）
+  - 包管理器类型和版本（带包图标）
+  - 加载状态（带 spinner）
+- 响应式设计，支持深色模式
+- 使用 Naive UI 的 `n-icon` 和 `n-spin` 组件
+
+**自定义图标**:
+
+- `NodejsIcon`: Node.js 官方 logo 的简化 SVG
+- `PackageIcon`: 通用的包/盒子图标
+
+**状态显示逻辑**:
+
+```typescript
+// 显示 Node.js 版本（仅当已安装且有版本信息）
+v-if="environmentStore.nodeInstalled && environmentStore.nodeVersion"
+
+// 显示包管理器（仅当检测到且有版本信息）
+v-if="environmentStore.packageManager && environmentStore.packageManagerVersion"
+
+// 显示加载状态（仅当正在检测）
+v-if="environmentStore.isChecking"
+```
+
+#### App.vue 集成
+
+**应用启动流程**:
+
+1. 组件挂载时（`onMounted`）调用 `checkEnvironment()`
+2. `checkEnvironment()` 调用 `environmentStore.checkEnvironment()`
+3. 如果 Node.js 未安装，显示 `NodejsNotInstalledDialog`
+4. 状态栏实时显示检测结果
+
+**布局结构**:
+
+```
+┌─────────────────────────────────┐
+│                                 │
+│        主内容区域                │
+│      (flex: 1, 可滚动)          │
+│                                 │
+├─────────────────────────────────┤
+│        StatusBar (24px)         │
+└─────────────────────────────────┘
+```
+
+**重新检测流程**:
+
+1. 用户点击对话框的"重新检测"按钮
+2. 触发 `handleRecheck()` 方法
+3. 关闭对话框
+4. 重新调用 `checkEnvironment()`
+5. 根据新的检测结果更新 UI
+
+### 满足的需求
+
+- ✅ **需求 1.2**: 显示模态对话框提示"当前没有 Node.js 环境，请安装后再打开应用"
+- ✅ **需求 1.3**: 在对话框中提供 Node.js 官方下载链接
+- ✅ **需求 1.4**: 阻止用户继续使用应用，直到检测到 Node.js（对话框不可关闭）
+- ✅ **需求 1.6**: 在界面角落显示 Node.js 版本信息
+- ✅ **需求 1.8**: 在界面角落显示当前使用的包管理器类型
+
+### 用户体验
+
+#### 场景 1: Node.js 未安装
+
+1. 应用启动
+2. 显示"正在检测环境..."
+3. 弹出对话框："Node.js 未安装"
+4. 用户可以：
+   - 点击"访问 Node.js 官网下载"（在浏览器中打开）
+   - 安装后点击"重新检测"
+   - 或点击"退出应用"
+
+#### 场景 2: Node.js 已安装
+
+1. 应用启动
+2. 显示"正在检测环境..."
+3. 检测完成，显示"环境检测完成，可以开始使用！"
+4. 状态栏显示：
+   - "Node.js v20.11.0"
+   - "pnpm 10.15.1"（或 npm）
+
+#### 场景 3: 检测失败
+
+1. 应用启动
+2. 显示"正在检测环境..."
+3. 显示错误信息（红色文字）
+4. 状态栏可能显示部分信息
+
+### 样式设计
+
+#### 对话框样式
+
+- 使用 Naive UI 的默认主题
+- 警告图标（黄色）
+- 清晰的分隔线
+- 主要操作按钮（蓝色）和危险操作按钮（红色）
+- 信息提示框（蓝色背景）
+
+#### 状态栏样式
+
+- 高度：24px
+- 字体大小：12px
+- 背景色：浅色模式 `var(--n-color)`，深色模式 `#1a1a1a`
+- 边框：顶部 1px 实线
+- 图标大小：16px
+- 项目间距：12px
+- Hover 效果：背景色变化
+
+### 依赖安装
+
+```bash
+# 前端依赖
+pnpm add @tauri-apps/plugin-process
+
+# Rust 依赖（已在 Cargo.toml 中添加）
+tauri-plugin-process = "2"
+```
+
+### 配置更新
+
+#### Cargo.toml
+
+```toml
+[dependencies]
+tauri-plugin-process = "2"
+```
+
+#### lib.rs
+
+```rust
+.plugin(tauri_plugin_process::init())
+```
+
+#### capabilities/default.json（需要手动更新）
+
+```json
+{
+  "permissions": ["core:default", "opener:default", "process:default"]
+}
+```
+
+### 测试验证
+
+#### 编译测试
+
+- ✅ 前端编译成功（`pnpm run build`）
+- ✅ Rust 编译成功（`cargo build`）
+- ✅ 无 TypeScript 类型错误
+- ✅ 无 ESLint 错误
+
+#### 功能测试（需要运行应用）
+
+- [ ] Node.js 未安装时显示对话框
+- [ ] 对话框不可通过 ESC 或点击遮罩关闭
+- [ ] "访问 Node.js 官网下载"链接可以打开浏览器
+- [ ] "重新检测"按钮可以重新执行检测
+- [ ] "退出应用"按钮可以关闭应用
+- [ ] Node.js 已安装时状态栏显示版本信息
+- [ ] 状态栏显示包管理器信息
+- [ ] 深色模式下样式正常
+
+### 代码质量
+
+- ✅ 无 ESLint 错误
+- ✅ 无 TypeScript 类型错误
+- ✅ 完整的中文注释
+- ✅ 遵循项目代码规范
+- ✅ 响应式设计
+- ✅ 组件化设计
+- ✅ 使用 Composition API
+- ✅ Props 和 Events 类型安全
+
+### 文件清单
+
+1. `src/components/NodejsNotInstalledDialog.vue` - Node.js 未安装对话框（新建）
+2. `src/components/StatusBar.vue` - 状态栏组件（新建）
+3. `src/components/index.ts` - 组件导出文件（新建）
+4. `src/App.vue` - 主应用组件（更新）
+5. `src-tauri/Cargo.toml` - Rust 依赖配置（更新）
+6. `src-tauri/src/lib.rs` - Rust 插件注册（更新）
+7. `package.json` - 前端依赖（更新）
+
+### 注意事项
+
+⚠️ **重要**: 需要手动更新 `src-tauri/capabilities/default.json` 文件，添加 `"process:default"` 权限：
+
+```json
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Capability for the main window",
+  "windows": ["main"],
+  "permissions": ["core:default", "opener:default", "process:default"]
+}
+```
+
+这是因为 Tauri 的权限系统需要显式声明插件权限。
+
+### 下一步
+
+任务 2.5 已完成！环境检测 UI 已实现。下一步可以：
+
+1. 运行应用测试功能（`pnpm tauri dev`）
+2. 继续实现任务 3：欢迎界面和项目管理
+3. 或者先完成环境检测模块的属性测试（任务 2.2 和 2.3）
+
+### 截图说明（待运行应用后添加）
+
+- Node.js 未安装对话框
+- 状态栏显示环境信息
+- 深色模式下的 UI
