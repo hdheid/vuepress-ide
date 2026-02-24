@@ -28,7 +28,7 @@
     - 运行 `pnpm tauri dev` 确保项目正常启动
   - _需求: 所有需求的基础_
 
-- [ ] 2. 环境检测模块
+- [x] 2. 环境检测模块
   - [x] 2.1 实现 Rust 环境检测命令
     - 实现 `check_nodejs()` 命令
     - 实现 `get_nodejs_version()` 命令
