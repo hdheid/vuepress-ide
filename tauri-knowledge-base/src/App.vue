@@ -1,134 +1,148 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
-import { useEnvironmentStore } from './stores/environment'
-import NodejsNotInstalledDialog from './components/NodejsNotInstalledDialog.vue'
-import StatusBar from './components/StatusBar.vue'
+  import { ref, onMounted } from 'vue'
+  import { NMessageProvider, NDialogProvider } from 'naive-ui'
+  import { useEnvironmentStore } from './stores/environment'
+  import { useProjectStore } from './stores/project'
+  import NodejsNotInstalledDialog from './components/NodejsNotInstalledDialog.vue'
+  import WelcomeScreen from './components/WelcomeScreen.vue'
+  import StatusBar from './components/StatusBar.vue'
 
-// 使用环境 store
-const environmentStore = useEnvironmentStore()
+  // 使用环境 store
+  const environmentStore = useEnvironmentStore()
 
-// 对话框显示状态
-const showNodejsDialog = ref(false)
+  // 使用项目 store
+  const projectStore = useProjectStore()
 
-// 检查环境
-const checkEnvironment = async () => {
-  await environmentStore.checkEnvironment()
+  // 对话框显示状态
+  const showNodejsDialog = ref(false)
 
-  // 如果 Node.js 未安装，显示对话框
-  if (!environmentStore.nodeInstalled) {
-    showNodejsDialog.value = true
+  // 检查环境
+  const checkEnvironment = async () => {
+    await environmentStore.checkEnvironment()
+
+    // 如果 Node.js 未安装，显示对话框
+    if (!environmentStore.nodeInstalled) {
+      showNodejsDialog.value = true
+    }
   }
-}
 
-// 重新检测环境
-const handleRecheck = async () => {
-  showNodejsDialog.value = false
-  await checkEnvironment()
-}
+  // 重新检测环境
+  const handleRecheck = async () => {
+    showNodejsDialog.value = false
+    await checkEnvironment()
+  }
 
-// 关闭对话框
-const handleCloseDialog = () => {
-  showNodejsDialog.value = false
-}
+  // 关闭对话框
+  const handleCloseDialog = () => {
+    showNodejsDialog.value = false
+  }
 
-// 组件挂载时检查环境
-onMounted(() => {
-  checkEnvironment()
-})
+  // 处理创建项目事件（向导将在任务 5 中实现）
+  const handleCreateProject = () => {
+    console.log('创建项目向导将在后续任务中实现')
+  }
+
+  // 组件挂载时检查环境
+  onMounted(() => {
+    checkEnvironment()
+  })
 </script>
 
 <template>
-  <div class="app-container">
-    <!-- Node.js 未安装提示对话框 -->
-    <NodejsNotInstalledDialog
-      :visible="showNodejsDialog"
-      @recheck="handleRecheck"
-      @close="handleCloseDialog"
-    />
+  <!-- 使用 NDialogProvider 和 NMessageProvider 包裹以支持 useDialog 和 useMessage -->
+  <n-dialog-provider>
+    <n-message-provider>
+      <div class="app-container">
+        <!-- Node.js 未安装提示对话框 -->
+        <NodejsNotInstalledDialog
+          :visible="showNodejsDialog"
+          @recheck="handleRecheck"
+          @close="handleCloseDialog"
+        />
 
-    <!-- 主内容区域 -->
-    <main class="main-content">
-      <h1>Tauri 知识库管理器</h1>
-      <p v-if="environmentStore.isReady">环境检测完成，可以开始使用！</p>
-      <p v-else-if="environmentStore.isChecking">正在检测环境...</p>
-      <p v-else-if="environmentStore.error" style="color: red">{{ environmentStore.error }}</p>
-    </main>
+        <!-- 主内容区域 -->
+        <main class="main-content">
+          <!-- 未打开项目时显示欢迎界面 -->
+          <WelcomeScreen v-if="!projectStore.hasProject" @create-project="handleCreateProject" />
 
-    <!-- 状态栏 -->
-    <StatusBar />
-  </div>
+          <!-- 已打开项目时显示编辑器布局（后续任务实现） -->
+          <div v-else class="editor-layout">
+            <p>项目已打开: {{ projectStore.projectName }}</p>
+            <p>路径: {{ projectStore.projectPath }}</p>
+          </div>
+        </main>
+
+        <!-- 状态栏 -->
+        <StatusBar />
+      </div>
+    </n-message-provider>
+  </n-dialog-provider>
 </template>
 
 <style scoped>
-.app-container {
-  display: flex;
-  flex-direction: column;
-  height: 100vh;
-  width: 100vw;
-  overflow: hidden;
-}
+  .app-container {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    width: 100vw;
+    overflow: hidden;
+  }
 
-.main-content {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: center;
-  padding: 2rem;
-  overflow: auto;
-}
+  .main-content {
+    flex: 1;
+    display: flex;
+    overflow: auto;
+  }
 
-h1 {
-  margin-bottom: 1rem;
-  font-size: 2rem;
-  font-weight: 600;
-}
-
-p {
-  margin: 0.5rem 0;
-  font-size: 1rem;
-  line-height: 1.6;
-}
+  /* 编辑器布局占位（后续任务实现） */
+  .editor-layout {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    padding: 2rem;
+  }
 </style>
 
 <style>
-:root {
-  font-family: Inter, Avenir, Helvetica, Arial, sans-serif;
-  font-size: 16px;
-  line-height: 24px;
-  font-weight: 400;
-
-  color: #0f0f0f;
-  background-color: #f6f6f6;
-
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  -webkit-text-size-adjust: 100%;
-}
-
-* {
-  margin: 0;
-  padding: 0;
-  box-sizing: border-box;
-}
-
-body {
-  margin: 0;
-  padding: 0;
-  overflow: hidden;
-}
-
-#app {
-  height: 100vh;
-  width: 100vw;
-}
-
-@media (prefers-color-scheme: dark) {
   :root {
-    color: #f6f6f6;
-    background-color: #2f2f2f;
+    font-family: Inter, Avenir, Helvetica, Arial, sans-serif;
+    font-size: 16px;
+    line-height: 24px;
+    font-weight: 400;
+
+    color: #0f0f0f;
+    background-color: #f6f6f6;
+
+    font-synthesis: none;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    -webkit-text-size-adjust: 100%;
   }
-}
+
+  * {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+  }
+
+  body {
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+  }
+
+  #app {
+    height: 100vh;
+    width: 100vw;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color: #f6f6f6;
+      background-color: #2f2f2f;
+    }
+  }
 </style>

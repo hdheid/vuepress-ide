@@ -168,7 +168,6 @@ async fn check_package_manager(manager: String) -> Result<PackageManagerInfo, St
 5. `src/stores/README.md` - Store 文档（更新）
 6. `src/examples/environment-usage.ts` - 使用示例（新建）
 
-
 ---
 
 ## 任务 2.5: 实现环境检测 UI ✅

@@ -42,53 +42,53 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
-import { NModal, NSpace, NButton, NDivider, NAlert } from 'naive-ui'
-import { exit } from '@tauri-apps/plugin-process'
+  import { ref, watch } from 'vue'
+  import { NModal, NSpace, NButton, NDivider, NAlert } from 'naive-ui'
+  import { exit } from '@tauri-apps/plugin-process'
 
-// Props
-interface Props {
-  visible: boolean
-}
-
-const props = defineProps<Props>()
-
-// Emits
-const emit = defineEmits<{
-  recheck: []
-  close: []
-}>()
-
-// 本地状态
-const showDialog = ref(props.visible)
-
-// 监听 props 变化
-watch(
-  () => props.visible,
-  (newValue) => {
-    showDialog.value = newValue
+  // Props
+  interface Props {
+    visible: boolean
   }
-)
 
-// 重新检测
-const handleRecheck = () => {
-  emit('recheck')
-}
+  const props = defineProps<Props>()
 
-// 关闭应用
-const handleClose = async () => {
-  try {
-    await exit(1)
-  } catch (error) {
-    console.error('退出应用失败:', error)
-    emit('close')
+  // Emits
+  const emit = defineEmits<{
+    recheck: []
+    close: []
+  }>()
+
+  // 本地状态
+  const showDialog = ref(props.visible)
+
+  // 监听 props 变化
+  watch(
+    () => props.visible,
+    (newValue) => {
+      showDialog.value = newValue
+    }
+  )
+
+  // 重新检测
+  const handleRecheck = () => {
+    emit('recheck')
   }
-}
+
+  // 关闭应用
+  const handleClose = async () => {
+    try {
+      await exit(1)
+    } catch (error) {
+      console.error('退出应用失败:', error)
+      emit('close')
+    }
+  }
 </script>
 
 <style scoped>
-p {
-  margin: 0;
-  line-height: 1.6;
-}
+  p {
+    margin: 0;
+    line-height: 1.6;
+  }
 </style>

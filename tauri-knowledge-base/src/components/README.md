@@ -13,42 +13,38 @@ Node.js 未安装提示对话框组件。
 
 ### Props
 
-| 属性 | 类型 | 必填 | 说明 |
-|------|------|------|------|
-| visible | boolean | 是 | 控制对话框显示/隐藏 |
+| 属性    | 类型    | 必填 | 说明                |
+| ------- | ------- | ---- | ------------------- |
+| visible | boolean | 是   | 控制对话框显示/隐藏 |
 
 ### Events
 
-| 事件 | 参数 | 说明 |
-|------|------|------|
-| recheck | - | 用户点击"重新检测"按钮时触发 |
-| close | - | 退出应用失败时触发（回退） |
+| 事件    | 参数 | 说明                         |
+| ------- | ---- | ---------------------------- |
+| recheck | -    | 用户点击"重新检测"按钮时触发 |
+| close   | -    | 退出应用失败时触发（回退）   |
 
 ### 使用示例
 
 ```vue
 <template>
-  <NodejsNotInstalledDialog
-    :visible="showDialog"
-    @recheck="handleRecheck"
-    @close="handleClose"
-  />
+  <NodejsNotInstalledDialog :visible="showDialog" @recheck="handleRecheck" @close="handleClose" />
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
-import { NodejsNotInstalledDialog } from '@/components'
+  import { ref } from 'vue'
+  import { NodejsNotInstalledDialog } from '@/components'
 
-const showDialog = ref(false)
+  const showDialog = ref(false)
 
-const handleRecheck = async () => {
-  showDialog.value = false
-  // 执行重新检测逻辑
-}
+  const handleRecheck = async () => {
+    showDialog.value = false
+    // 执行重新检测逻辑
+  }
 
-const handleClose = () => {
-  showDialog.value = false
-}
+  const handleClose = () => {
+    showDialog.value = false
+  }
 </script>
 ```
 
@@ -93,20 +89,20 @@ const handleClose = () => {
 </template>
 
 <script setup lang="ts">
-import { StatusBar } from '@/components'
+  import { StatusBar } from '@/components'
 </script>
 
 <style scoped>
-.app-container {
-  display: flex;
-  flex-direction: column;
-  height: 100vh;
-}
+  .app-container {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+  }
 
-.main-content {
-  flex: 1;
-  overflow: auto;
-}
+  .main-content {
+    flex: 1;
+    overflow: auto;
+  }
 </style>
 ```
 
