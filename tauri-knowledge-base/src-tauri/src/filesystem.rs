@@ -1712,4 +1712,530 @@ mod tests {
         }
     }
 
+    // ============================================================
+    // 属性 31: 文件内容加载准确性 - 属性测试
+    // 验证需求: 2.1（打开 Markdown 文件并显示文件内容）
+    //
+    // 编辑器通过 read_file 加载文件内容，此属性确保对于任意
+    // 文件内容（包括 Unicode、特殊字符、各种 Markdown 语法），
+    // read_file 返回的内容与磁盘上的内容完全一致。
+    // ============================================================
+
+    mod prop_file_content_loading {
+        use super::*;
+        use proptest::prelude::*;
+        use std::fs;
+        use tempfile::TempDir;
+
+        /// 创建临时测试目录
+        fn create_temp_dir() -> TempDir {
+            tempfile::tempdir().expect("创建临时目录失败")
+        }
+
+        /// 生成任意 UTF-8 字符串内容（模拟各种文件内容）
+        fn arbitrary_content_strategy() -> impl Strategy<Value = String> {
+            prop::string::string_regex("[ -~\n\t\r]{0,2000}")
+                .unwrap()
+        }
+
+        /// 生成包含中文和 Unicode 字符的 Markdown 内容
+        fn markdown_content_strategy() -> impl Strategy<Value = String> {
+            // 从多种 Markdown 片段中组合生成内容
+            let heading = prop::sample::select(vec![
+                "# 标题一\n".to_string(),
+                "## 标题二\n".to_string(),
+                "### 三级标题\n".to_string(),
+                "".to_string(),
+            ]);
+            let body = prop::sample::select(vec![
+                "这是一段中文内容。\n".to_string(),
+                "Hello, world!\n".to_string(),
+                "包含**粗体**和*斜体*文本。\n".to_string(),
+                "- 列表项 1\n- 列表项 2\n- 列表项 3\n".to_string(),
+                "```rust\nfn main() {\n    println!(\"你好\");\n}\n```\n".to_string(),
+                "> 引用文本\n> 第二行引用\n".to_string(),
+                "[链接](https://example.com)\n".to_string(),
+                "| 列1 | 列2 |\n|-----|-----|\n| A   | B   |\n".to_string(),
+                "数学公式: $E = mc^2$\n".to_string(),
+                "特殊字符: <>&\"'`~!@#$%^&*()\n".to_string(),
+                "".to_string(),
+            ]);
+            let separator = prop::sample::select(vec![
+                "\n".to_string(),
+                "\n\n".to_string(),
+                "---\n\n".to_string(),
+            ]);
+
+            // 组合 3~6 个片段
+            proptest::collection::vec((heading, body, separator), 1..=3)
+                .prop_map(|parts| {
+                    parts
+                        .into_iter()
+                        .map(|(h, b, s)| format!("{}{}{}", h, b, s))
+                        .collect::<String>()
+                })
+        }
+
+        // ===== 属性 31.1: 任意内容加载准确性 =====
+        // 对于任意 UTF-8 字符串，write_file 写入后 read_file 读取的内容
+        // 必须与原始内容完全一致（字节级别相等）
+        proptest! {
+            /// **Validates: Requirements 2.1**
+            /// 属性 31.1: 任意内容加载准确性 - read_file 必须精确返回文件的完整内容
+            ///
+            /// 编辑器依赖 read_file 加载文件内容并显示在 Monaco Editor 中，
+            /// 任何内容丢失或变形都会导致用户看到错误的文件内容。
+            #[test]
+            fn prop_read_file_returns_exact_content(
+                content in arbitrary_content_strategy(),
+            ) {
+                let dir = create_temp_dir();
+                let file_path = dir.path().join("test_load.md");
+                let path_str = file_path.to_string_lossy().to_string();
+
+                // 直接通过 std::fs 写入文件（模拟磁盘上已有的文件）
+                fs::write(&file_path, &content).unwrap();
+
+                // 通过 read_file 加载内容（编辑器的加载路径）
+                let rt = tokio::runtime::Runtime::new().unwrap();
+                let loaded = rt.block_on(read_file(path_str)).unwrap();
+
+                // 核心断言：加载的内容必须与原始内容完全一致
+                prop_assert_eq!(
+                    &loaded, &content,
+                    "read_file 返回的内容必须与磁盘上的文件内容完全一致"
+                );
+            }
+        }
+
+        // ===== 属性 31.2: Markdown 内容加载准确性 =====
+        // 对于包含各种 Markdown 语法和中文字符的内容，
+        // read_file 必须完整保留所有格式和字符
+        proptest! {
+            /// **Validates: Requirements 2.1**
+            /// 属性 31.2: Markdown 内容加载准确性 - 各种 Markdown 语法和 Unicode 字符
+            /// 在加载后必须完整保留
+            ///
+            /// VuePress 知识库的核心是 Markdown 文件编辑，编辑器必须能够
+            /// 准确加载包含中文、代码块、表格、公式等复杂内容的文件。
+            #[test]
+            fn prop_markdown_content_preserved(
+                content in markdown_content_strategy(),
+            ) {
+                let dir = create_temp_dir();
+                let file_path = dir.path().join("markdown_test.md");
+                let path_str = file_path.to_string_lossy().to_string();
+
+                // 写入 Markdown 内容
+                fs::write(&file_path, &content).unwrap();
+
+                // 通过 read_file 加载
+                let rt = tokio::runtime::Runtime::new().unwrap();
+                let loaded = rt.block_on(read_file(path_str)).unwrap();
+
+                // Markdown 内容必须完整保留
+                prop_assert_eq!(
+                    &loaded, &content,
+                    "Markdown 内容在加载后必须完整保留，不能丢失任何字符或格式"
+                );
+            }
+        }
+
+        // ===== 属性 31.3: 写入-加载往返一致性 =====
+        // 通过 write_file 写入再通过 read_file 读取，内容必须完全一致
+        // 这验证了编辑器保存后重新打开文件的完整流程
+        proptest! {
+            /// **Validates: Requirements 2.1**
+            /// 属性 31.3: 写入-加载往返一致性 - 编辑器保存后重新打开文件，
+            /// 内容必须与保存时完全一致
+            ///
+            /// 模拟用户编辑 → 保存 → 重新打开的完整流程，
+            /// 确保 write_file + read_file 的组合不会导致数据丢失。
+            #[test]
+            fn prop_write_then_read_roundtrip(
+                content in arbitrary_content_strategy(),
+            ) {
+                let dir = create_temp_dir();
+                let file_path = dir.path().join("roundtrip.md");
+                let path_str = file_path.to_string_lossy().to_string();
+
+                let rt = tokio::runtime::Runtime::new().unwrap();
+
+                // 通过 write_file 保存（模拟编辑器保存操作）
+                rt.block_on(write_file(path_str.clone(), content.clone()))
+                    .unwrap();
+
+                // 通过 read_file 重新加载（模拟重新打开文件）
+                let loaded = rt.block_on(read_file(path_str)).unwrap();
+
+                // 往返后内容必须一致
+                prop_assert_eq!(
+                    &loaded, &content,
+                    "write_file → read_file 往返后内容必须完全一致"
+                );
+            }
+        }
+
+        // ===== 属性 31.4: 不存在的文件加载必须返回错误 =====
+        // 对于任意不存在的文件路径，read_file 必须返回 Err
+        proptest! {
+            /// **Validates: Requirements 2.1**
+            /// 属性 31.4: 不存在的文件加载错误处理 - 编辑器尝试打开不存在的文件时
+            /// 必须收到明确的错误信息
+            #[test]
+            fn prop_read_nonexistent_file_returns_error(
+                filename in "[a-z]{1,10}\\.(md|txt)",
+            ) {
+                let dir = create_temp_dir();
+                // 构造一个不存在的文件路径
+                let file_path = dir.path().join(&filename);
+                let path_str = file_path.to_string_lossy().to_string();
+
+                let rt = tokio::runtime::Runtime::new().unwrap();
+                let result = rt.block_on(read_file(path_str));
+
+                // 必须返回错误
+                prop_assert!(
+                    result.is_err(),
+                    "读取不存在的文件 '{}' 必须返回错误",
+                    filename
+                );
+
+                // 错误信息必须包含有意义的描述
+                let err_msg = result.unwrap_err();
+                prop_assert!(
+                    err_msg.contains("读取文件失败"),
+                    "错误信息应包含'读取文件失败'，实际: {}",
+                    err_msg
+                );
+            }
+        }
+
+        // ===== 属性 31.5: 多次加载幂等性 =====
+        // 对同一文件多次调用 read_file，每次返回的内容必须相同
+        proptest! {
+            /// **Validates: Requirements 2.1**
+            /// 属性 31.5: 多次加载幂等性 - 同一文件多次加载结果必须一致
+            ///
+            /// 确保 read_file 没有副作用，不会因为多次调用而改变返回结果。
+            /// 这对于编辑器在文件切换后重新打开同一文件的场景至关重要。
+            #[test]
+            fn prop_multiple_reads_are_idempotent(
+                content in arbitrary_content_strategy(),
+                read_count in 2..5usize,
+            ) {
+                let dir = create_temp_dir();
+                let file_path = dir.path().join("idempotent.md");
+                let path_str = file_path.to_string_lossy().to_string();
+
+                fs::write(&file_path, &content).unwrap();
+
+                let rt = tokio::runtime::Runtime::new().unwrap();
+
+                // 多次读取，每次结果必须相同
+                let mut results = Vec::new();
+                for _ in 0..read_count {
+                    let loaded = rt.block_on(read_file(path_str.clone())).unwrap();
+                    results.push(loaded);
+                }
+
+                // 所有读取结果必须与第一次一致
+                for (i, result) in results.iter().enumerate().skip(1) {
+                    prop_assert_eq!(
+                        result, &results[0],
+                        "第 {} 次读取的结果应与第 1 次一致",
+                        i + 1
+                    );
+                }
+            }
+        }
+    }
+
+    // ============================================================
+    // 属性 32: 输入捕获实时性
+    //
+    // 验证需求 2.2: WHEN 用户在 Editor_Pane 中输入文本
+    //              THEN THE Application SHALL 实时捕获输入内容
+    //
+    // 编辑器的输入捕获依赖于 write_file 能够正确处理快速连续的写入操作。
+    // 当用户在编辑器中输入文本时，前端通过 updateContent 实时更新状态，
+    // 并在保存时调用 write_file 将最新内容写入磁盘。
+    //
+    // 本属性测试验证：
+    // 1. 快速连续写入（模拟实时输入捕获后的保存）不会丢失数据
+    // 2. 每次增量追加内容后，文件始终反映最新状态
+    // 3. 任意字符序列的输入都能被正确捕获和持久化
+    // ============================================================
+
+    mod prop_input_capture_realtime {
+        use super::*;
+        use proptest::prelude::*;
+        use std::fs;
+        use tempfile::TempDir;
+
+        /// 创建临时测试目录
+        fn create_temp_dir() -> TempDir {
+            tempfile::tempdir().expect("创建临时目录失败")
+        }
+
+        /// 生成模拟用户键盘输入的字符序列
+        /// 包含常见的输入字符：字母、数字、标点、中文、空格、换行
+        fn keystroke_strategy() -> impl Strategy<Value = String> {
+            prop::sample::select(vec![
+                // 英文字母和数字
+                "a".to_string(),
+                "Hello".to_string(),
+                "world".to_string(),
+                "123".to_string(),
+                // 中文输入
+                "你好".to_string(),
+                "知识库".to_string(),
+                "测试".to_string(),
+                // Markdown 语法字符
+                "# ".to_string(),
+                "## ".to_string(),
+                "**".to_string(),
+                "*".to_string(),
+                "- ".to_string(),
+                "> ".to_string(),
+                "```".to_string(),
+                // 空白字符
+                " ".to_string(),
+                "\n".to_string(),
+                "\t".to_string(),
+                // 特殊字符
+                "!@#$%".to_string(),
+                "<div>".to_string(),
+                "&amp;".to_string(),
+            ])
+        }
+
+        /// 生成一系列模拟用户连续输入的击键序列
+        fn keystroke_sequence_strategy() -> impl Strategy<Value = Vec<String>> {
+            proptest::collection::vec(keystroke_strategy(), 2..=20)
+        }
+
+        /// 生成任意 UTF-8 内容片段（模拟粘贴或快速输入）
+        fn arbitrary_input_fragment_strategy() -> impl Strategy<Value = String> {
+            prop::string::string_regex("[ -~\u{4e00}-\u{9fff}\n\t]{1,100}")
+                .unwrap()
+        }
+
+        // ===== 属性 32.1: 连续写入最终一致性 =====
+        // 模拟用户快速输入：每次击键后内容累积追加，
+        // 最终 write_file 保存的内容必须包含所有输入
+        proptest! {
+            /// **Validates: Requirements 2.2**
+            /// 属性 32.1: 连续写入最终一致性 - 快速连续的内容更新后，
+            /// 最终保存的文件必须反映所有输入内容
+            ///
+            /// 模拟用户在编辑器中连续输入文本的场景：
+            /// 每次击键后 updateContent 更新 store 中的内容，
+            /// 最终保存时 write_file 必须正确写入完整内容。
+            #[test]
+            fn prop_sequential_writes_preserve_all_input(
+                keystrokes in keystroke_sequence_strategy(),
+            ) {
+                let dir = create_temp_dir();
+                let file_path = dir.path().join("realtime_input.md");
+                let path_str = file_path.to_string_lossy().to_string();
+
+                let rt = tokio::runtime::Runtime::new().unwrap();
+
+                // 模拟用户逐步输入：每次击键后内容累积
+                let mut accumulated_content = String::new();
+                for keystroke in &keystrokes {
+                    accumulated_content.push_str(keystroke);
+
+                    // 每次输入后立即写入（模拟实时捕获 + 保存）
+                    rt.block_on(write_file(
+                        path_str.clone(),
+                        accumulated_content.clone(),
+                    ))
+                    .unwrap();
+                }
+
+                // 最终读取文件，验证内容包含所有输入
+                let final_content = rt.block_on(read_file(path_str)).unwrap();
+
+                // 核心断言：最终文件内容必须等于所有击键的累积
+                let expected = keystrokes.join("");
+                prop_assert_eq!(
+                    &final_content, &expected,
+                    "连续输入后文件内容必须包含所有击键内容"
+                );
+            }
+        }
+
+        // ===== 属性 32.2: 每次写入后立即可读 =====
+        // 每次 write_file 后立即 read_file，必须返回刚写入的内容
+        // 这确保了输入捕获的"实时性"——每次更新都立即持久化
+        proptest! {
+            /// **Validates: Requirements 2.2**
+            /// 属性 32.2: 每次写入后立即可读 - 每次内容更新后，
+            /// 文件必须立即反映最新状态
+            ///
+            /// 验证 write_file 的写入是即时生效的，不存在延迟或缓冲，
+            /// 确保编辑器的每次内容变化都能被正确持久化。
+            #[test]
+            fn prop_each_write_immediately_readable(
+                keystrokes in keystroke_sequence_strategy(),
+            ) {
+                let dir = create_temp_dir();
+                let file_path = dir.path().join("immediate_read.md");
+                let path_str = file_path.to_string_lossy().to_string();
+
+                let rt = tokio::runtime::Runtime::new().unwrap();
+
+                let mut accumulated = String::new();
+                for (i, keystroke) in keystrokes.iter().enumerate() {
+                    accumulated.push_str(keystroke);
+
+                    // 写入当前累积内容
+                    rt.block_on(write_file(
+                        path_str.clone(),
+                        accumulated.clone(),
+                    ))
+                    .unwrap();
+
+                    // 立即读取并验证
+                    let read_back = rt.block_on(read_file(path_str.clone())).unwrap();
+                    prop_assert_eq!(
+                        &read_back, &accumulated,
+                        "第 {} 次写入后读取的内容应与写入内容一致（击键: '{}'）",
+                        i + 1,
+                        keystroke
+                    );
+                }
+            }
+        }
+
+        // ===== 属性 32.3: 任意内容片段的输入捕获 =====
+        // 对于任意 UTF-8 内容片段（模拟粘贴操作或快速输入），
+        // write_file 后 read_file 必须返回完全相同的内容
+        proptest! {
+            /// **Validates: Requirements 2.2**
+            /// 属性 32.3: 任意内容片段的输入捕获 - 无论用户输入什么内容
+            /// （包括中文、特殊字符、Markdown 语法），都必须被正确捕获
+            ///
+            /// 验证编辑器能够处理任意 Unicode 输入，不会因为特殊字符
+            /// 导致内容丢失或损坏。
+            #[test]
+            fn prop_arbitrary_input_captured_correctly(
+                fragment in arbitrary_input_fragment_strategy(),
+            ) {
+                let dir = create_temp_dir();
+                let file_path = dir.path().join("arbitrary_input.md");
+                let path_str = file_path.to_string_lossy().to_string();
+
+                let rt = tokio::runtime::Runtime::new().unwrap();
+
+                // 写入任意内容片段
+                rt.block_on(write_file(path_str.clone(), fragment.clone()))
+                    .unwrap();
+
+                // 读取并验证
+                let captured = rt.block_on(read_file(path_str)).unwrap();
+                prop_assert_eq!(
+                    &captured, &fragment,
+                    "任意输入内容必须被完整捕获，不能丢失或变形"
+                );
+            }
+        }
+
+        // ===== 属性 32.4: 覆盖写入正确性 =====
+        // 模拟编辑器中用户修改已有内容的场景：
+        // 每次 write_file 应完全覆盖之前的内容，而不是追加
+        proptest! {
+            /// **Validates: Requirements 2.2**
+            /// 属性 32.4: 覆盖写入正确性 - 每次内容更新必须完全替换之前的内容
+            ///
+            /// 编辑器的 updateContent 每次传递完整的编辑器内容，
+            /// write_file 必须完全覆盖文件，不能残留旧内容。
+            /// 这对于用户删除文本、替换内容等操作至关重要。
+            #[test]
+            fn prop_write_overwrites_completely(
+                contents in proptest::collection::vec(
+                    arbitrary_input_fragment_strategy(),
+                    2..=5
+                ),
+            ) {
+                let dir = create_temp_dir();
+                let file_path = dir.path().join("overwrite_test.md");
+                let path_str = file_path.to_string_lossy().to_string();
+
+                let rt = tokio::runtime::Runtime::new().unwrap();
+
+                // 依次写入不同的内容（模拟用户多次修改）
+                for content in &contents {
+                    rt.block_on(write_file(path_str.clone(), content.clone()))
+                        .unwrap();
+                }
+
+                // 最终文件内容必须等于最后一次写入的内容
+                let final_content = rt.block_on(read_file(path_str)).unwrap();
+                let expected = contents.last().unwrap();
+                prop_assert_eq!(
+                    &final_content, expected,
+                    "文件内容必须等于最后一次写入的内容，不能残留旧数据"
+                );
+
+                // 额外验证：文件大小必须与最后一次写入的内容大小一致
+                let file_size = fs::metadata(&file_path).unwrap().len() as usize;
+                prop_assert_eq!(
+                    file_size,
+                    expected.len(),
+                    "文件大小必须与最后写入内容的字节数一致"
+                );
+            }
+        }
+
+        // ===== 属性 32.5: 空内容到有内容的转换 =====
+        // 模拟用户从空文件开始输入的场景
+        proptest! {
+            /// **Validates: Requirements 2.2**
+            /// 属性 32.5: 空内容到有内容的转换 - 从空文件开始输入，
+            /// 每次输入都必须被正确捕获
+            ///
+            /// 验证编辑器创建新文件后，用户的第一次输入就能被正确捕获，
+            /// 不会因为文件初始为空而出现问题。
+            #[test]
+            fn prop_empty_to_content_transition(
+                keystrokes in proptest::collection::vec(keystroke_strategy(), 1..=10),
+            ) {
+                let dir = create_temp_dir();
+                let file_path = dir.path().join("empty_start.md");
+                let path_str = file_path.to_string_lossy().to_string();
+
+                let rt = tokio::runtime::Runtime::new().unwrap();
+
+                // 先创建空文件
+                rt.block_on(write_file(path_str.clone(), String::new()))
+                    .unwrap();
+
+                // 验证空文件
+                let empty_content = rt.block_on(read_file(path_str.clone())).unwrap();
+                prop_assert_eq!(
+                    &empty_content, "",
+                    "初始文件应为空"
+                );
+
+                // 逐步输入内容
+                let mut accumulated = String::new();
+                for keystroke in &keystrokes {
+                    accumulated.push_str(keystroke);
+                    rt.block_on(write_file(path_str.clone(), accumulated.clone()))
+                        .unwrap();
+                }
+
+                // 最终验证
+                let final_content = rt.block_on(read_file(path_str)).unwrap();
+                prop_assert_eq!(
+                    &final_content, &accumulated,
+                    "从空文件开始的所有输入必须被完整捕获"
+                );
+            }
+        }
+    }
+
 }
