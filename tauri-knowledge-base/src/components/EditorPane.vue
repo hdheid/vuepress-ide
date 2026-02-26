@@ -6,6 +6,8 @@
    * 需求 2.1: 打开 Markdown 文件并应用语法高亮
    * 需求 2.2: 实时捕获输入内容
    * 需求 2.3: 使用快捷键（Ctrl+S / Cmd+S）保存当前文件到磁盘
+   * 需求 2.4: 未保存状态指示
+   * 需求 2.5: 支持撤销、重做等常见编辑操作
    */
   import { ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
   import { monaco } from '../monaco-env'
@@ -28,6 +30,42 @@
    */
   const isDarkTheme = (): boolean => {
     return window.matchMedia('(prefers-color-scheme: dark)').matches
+  }
+
+  /**
+   * 从 Monaco Editor 模型中同步撤销/重做状态到 store
+   * 需求 2.5: 支持撤销、重做操作
+   */
+  const syncUndoRedoState = () => {
+    if (!editorInstance) return
+    const model = editorInstance.getModel()
+    if (!model) return
+
+    // Monaco 的 EditStack 通过 canUndo/canRedo 暴露状态
+    // 使用内部 API 获取 undo stack 状态
+    const canUndo = (model as unknown as { canUndo(): boolean }).canUndo()
+    const canRedo = (model as unknown as { canRedo(): boolean }).canRedo()
+    editorStore.updateUndoRedoState(canUndo, canRedo)
+  }
+
+  /**
+   * 执行撤销操作
+   * 需求 2.5: 支持撤销操作
+   */
+  const triggerUndo = () => {
+    if (!editorInstance) return
+    editorInstance.trigger('editor-pane', 'undo', null)
+    editorInstance.focus()
+  }
+
+  /**
+   * 执行重做操作
+   * 需求 2.5: 支持重做操作
+   */
+  const triggerRedo = () => {
+    if (!editorInstance) return
+    editorInstance.trigger('editor-pane', 'redo', null)
+    editorInstance.focus()
   }
 
   /**
@@ -64,6 +102,8 @@
       if (isSettingContent) return
       const value = editorInstance?.getValue() || ''
       editorStore.updateContent(value)
+      // 内容变化后同步撤销/重做状态
+      syncUndoRedoState()
     })
 
     // 监听光标位置变化，更新 store 中的光标位置
@@ -82,6 +122,9 @@
         await store.saveFile()
       },
     })
+
+    // 初始同步撤销/重做状态
+    syncUndoRedoState()
   }
 
   /**
@@ -93,6 +136,8 @@
     isSettingContent = true
     editorInstance.setValue(content)
     isSettingContent = false
+    // 文件切换后同步撤销/重做状态
+    syncUndoRedoState()
   }
 
   /**
@@ -144,12 +189,16 @@
     focus: () => editorInstance?.focus(),
     /** 获取编辑器实例（高级用途） */
     getEditor: () => editorInstance,
+    /** 触发撤销 */
+    triggerUndo,
+    /** 触发重做 */
+    triggerRedo,
   })
 </script>
 
 <template>
   <div class="editor-pane">
-    <!-- 编辑器标签栏：显示文件名和未保存状态 -->
+    <!-- 编辑器标签栏：显示文件名、未保存状态和操作按钮 -->
     <div class="editor-tab-bar" v-if="editorStore.hasFile">
       <span class="editor-tab" :class="{ 'is-dirty': editorStore.isDirty }">
         {{ editorStore.fileName }}
@@ -159,13 +208,40 @@
 
       <!-- 右侧操作区 -->
       <span class="tab-bar-spacer" />
+
+      <!-- 需求 2.5: 撤销按钮 -->
       <button
-        class="save-btn"
+        class="tab-action-btn"
+        :disabled="!editorStore.undoRedoState.canUndo"
+        title="撤销 (Ctrl+Z)"
+        @click="triggerUndo"
+      >
+        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="1 4 1 10 7 10"/>
+          <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>
+        </svg>
+      </button>
+
+      <!-- 需求 2.5: 重做按钮 -->
+      <button
+        class="tab-action-btn"
+        :disabled="!editorStore.undoRedoState.canRedo"
+        title="重做 (Ctrl+Y)"
+        @click="triggerRedo"
+      >
+        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="23 4 23 10 17 10"/>
+          <path d="M20.49 15a9 9 0 1 1-2.13-9.36L23 10"/>
+        </svg>
+      </button>
+
+      <!-- 保存按钮 -->
+      <button
+        class="tab-action-btn"
         :disabled="!editorStore.isDirty || editorStore.isSaving"
         :title="editorStore.isDirty ? '保存文件 (Ctrl+S)' : '没有需要保存的更改'"
         @click="editorStore.saveFile()"
       >
-        <!-- 保存图标 (floppy disk SVG) -->
         <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/>
           <polyline points="17 21 17 13 7 13 7 21"/>
@@ -225,8 +301,8 @@
     flex: 1;
   }
 
-  /* 保存按钮 */
-  .save-btn {
+  /* 标签栏操作按钮（撤销、重做、保存） */
+  .tab-action-btn {
     display: flex;
     align-items: center;
     justify-content: center;
@@ -238,14 +314,15 @@
     color: #616161;
     cursor: pointer;
     transition: background-color 0.15s, color 0.15s;
+    margin-left: 2px;
   }
 
-  .save-btn:hover:not(:disabled) {
+  .tab-action-btn:hover:not(:disabled) {
     background-color: rgba(0, 0, 0, 0.08);
     color: #333;
   }
 
-  .save-btn:disabled {
+  .tab-action-btn:disabled {
     opacity: 0.35;
     cursor: default;
   }
@@ -270,11 +347,11 @@
       color: #e8a300;
     }
 
-    .save-btn {
+    .tab-action-btn {
       color: #aaa;
     }
 
-    .save-btn:hover:not(:disabled) {
+    .tab-action-btn:hover:not(:disabled) {
       background-color: rgba(255, 255, 255, 0.1);
       color: #e0e0e0;
     }

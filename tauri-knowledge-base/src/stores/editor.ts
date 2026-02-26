@@ -1,15 +1,18 @@
 /**
  * 编辑器 Store
- * 管理编辑器状态、当前打开的文件、文件加载/保存、光标位置跟踪
+ * 管理编辑器状态、当前打开的文件、文件加载/保存、光标位置跟踪、
+ * 未保存状态指示、撤销/重做历史
  *
  * 需求 2.1: 打开 Markdown 文件并应用语法高亮
  * 需求 2.2: 实时捕获输入内容
  * 需求 2.3: 使用快捷键保存当前文件到磁盘
  * 需求 2.4: 显示未保存状态指示器
+ * 需求 2.5: 支持常见的文本编辑操作（撤销、重做、复制、粘贴、查找、替换）
  */
 
 import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 import { FileService } from '../services/filesystem'
 
 // 文件信息接口
@@ -31,6 +34,17 @@ export interface Position {
   column: number
 }
 
+// 撤销/重做状态接口
+export interface UndoRedoState {
+  /** 是否可以撤销 */
+  canUndo: boolean
+  /** 是否可以重做 */
+  canRedo: boolean
+}
+
+/** 应用标题前缀 */
+const APP_TITLE = 'Tauri 知识库管理器'
+
 // 编辑器 Store - 管理编辑器状态和当前打开的文件
 export const useEditorStore = defineStore('editor', () => {
   // ============================================================
@@ -41,6 +55,8 @@ export const useEditorStore = defineStore('editor', () => {
   const currentFile = ref<FileInfo | null>(null)
   /** 编辑器中的文件内容 */
   const content = ref('')
+  /** 文件加载时的原始内容（用于精确判断是否有修改） */
+  const originalContent = ref('')
   /** 文件是否有未保存的修改 */
   const isDirty = ref(false)
   /** 当前光标位置 */
@@ -53,6 +69,8 @@ export const useEditorStore = defineStore('editor', () => {
   const isSaving = ref(false)
   /** 保存错误信息 */
   const saveError = ref<string | null>(null)
+  /** 撤销/重做状态（由 Monaco Editor 实例同步） */
+  const undoRedoState = ref<UndoRedoState>({ canUndo: false, canRedo: false })
 
   // ============================================================
   // 计算属性
@@ -67,6 +85,30 @@ export const useEditorStore = defineStore('editor', () => {
   /** 总行数 */
   const lineCount = computed(() => {
     return content.value.split('\n').length
+  })
+  /** 窗口标题（包含文件名和未保存指示） */
+  const windowTitle = computed(() => {
+    if (!currentFile.value) return APP_TITLE
+    const dirtyMark = isDirty.value ? '● ' : ''
+    return `${dirtyMark}${currentFile.value.name} - ${APP_TITLE}`
+  })
+
+  // ============================================================
+  // 窗口标题同步
+  // ============================================================
+
+  /**
+   * 监听窗口标题变化，自动更新 Tauri 窗口标题
+   * 需求 2.4: 在标题栏显示未保存状态指示器
+   */
+  watch(windowTitle, async (title) => {
+    try {
+      const appWindow = getCurrentWindow()
+      await appWindow.setTitle(title)
+    } catch (err) {
+      // 在非 Tauri 环境（如测试）中忽略错误
+      console.warn('无法更新窗口标题:', err)
+    }
   })
 
   // ============================================================
@@ -83,23 +125,42 @@ export const useEditorStore = defineStore('editor', () => {
   const loadFile = (file: FileInfo, fileContent: string) => {
     currentFile.value = file
     content.value = fileContent
+    originalContent.value = fileContent
     isDirty.value = false
     saveError.value = null
+    // 重置撤销/重做状态（新文件加载后由 Monaco 重新同步）
+    undoRedoState.value = { canUndo: false, canRedo: false }
     updateStats()
   }
 
   /**
    * 更新文件内容（由编辑器内容变化触发）
-   * 标记文件为已修改并更新统计信息
+   * 通过与原始内容比较来精确判断是否有修改
    *
    * 需求 2.2: 实时捕获输入内容
+   * 需求 2.4: 显示未保存状态指示器
    *
    * @param newContent - 新的文件内容
    */
   const updateContent = (newContent: string) => {
     content.value = newContent
-    isDirty.value = true
+    // 通过与原始内容比较来精确判断脏状态
+    // 如果用户撤销所有修改回到原始内容，isDirty 应为 false
+    isDirty.value = newContent !== originalContent.value
     updateStats()
+  }
+
+  /**
+   * 更新撤销/重做状态
+   * 由 EditorPane 组件在 Monaco Editor 内容变化时调用
+   *
+   * 需求 2.5: 支持撤销、重做操作
+   *
+   * @param canUndo - 是否可以撤销
+   * @param canRedo - 是否可以重做
+   */
+  const updateUndoRedoState = (canUndo: boolean, canRedo: boolean) => {
+    undoRedoState.value = { canUndo, canRedo }
   }
 
   /**
@@ -130,6 +191,8 @@ export const useEditorStore = defineStore('editor', () => {
 
     try {
       await FileService.writeFile(currentFile.value.path, content.value)
+      // 保存成功后，更新原始内容为当前内容
+      originalContent.value = content.value
       isDirty.value = false
       return true
     } catch (err) {
@@ -146,6 +209,7 @@ export const useEditorStore = defineStore('editor', () => {
    * 标记文件为已保存（外部保存场景使用）
    */
   const markAsSaved = () => {
+    originalContent.value = content.value
     isDirty.value = false
     saveError.value = null
   }
@@ -157,11 +221,13 @@ export const useEditorStore = defineStore('editor', () => {
   const closeFile = () => {
     currentFile.value = null
     content.value = ''
+    originalContent.value = ''
     isDirty.value = false
     cursorPosition.value = { line: 1, column: 1 }
     wordCount.value = 0
     charCount.value = 0
     saveError.value = null
+    undoRedoState.value = { canUndo: false, canRedo: false }
   }
 
   /**
@@ -181,20 +247,24 @@ export const useEditorStore = defineStore('editor', () => {
     // 状态
     currentFile,
     content,
+    originalContent,
     isDirty,
     cursorPosition,
     wordCount,
     charCount,
     isSaving,
     saveError,
+    undoRedoState,
     // 计算属性
     hasFile,
     fileName,
     filePath,
     lineCount,
+    windowTitle,
     // 方法
     loadFile,
     updateContent,
+    updateUndoRedoState,
     setCursorPosition,
     saveFile,
     markAsSaved,

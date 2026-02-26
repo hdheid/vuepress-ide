@@ -2,6 +2,12 @@
 // 集中管理所有应用状态 store
 
 export { useProjectStore, type Project, type RecentProject } from './project.ts'
-export { useEditorStore, type FileInfo, type GitFileStatus, type Position } from './editor.ts'
+export {
+  useEditorStore,
+  type FileInfo,
+  type GitFileStatus,
+  type Position,
+  type UndoRedoState,
+} from './editor.ts'
 export { useEnvironmentStore, type PackageManagerInfo } from './environment.ts'
 export { useFileSystemStore, type TreeNode, type FileChangeEvent } from './filesystem.ts'
