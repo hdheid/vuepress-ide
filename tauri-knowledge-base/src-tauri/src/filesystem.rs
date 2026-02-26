@@ -1137,14 +1137,16 @@ mod tests {
         // ===== 辅助策略：生成合法的文件/目录名 =====
 
         /// 生成合法的文件名（不以点开头，不是 node_modules）
+        /// 使用小写字母避免 Windows 大小写不敏感文件系统导致的冲突
         fn valid_file_name_strategy() -> impl Strategy<Value = String> {
-            "[a-zA-Z][a-zA-Z0-9_]{0,10}\\.(md|txt|ts|vue)"
+            "[a-z][a-z0-9_]{0,10}\\.(md|txt|ts|vue)"
                 .prop_filter("文件名不能为空", |s| !s.is_empty())
         }
 
         /// 生成合法的目录名（不以点开头，不是 node_modules）
+        /// 使用小写字母避免 Windows 大小写不敏感文件系统导致的冲突
         fn valid_dir_name_strategy() -> impl Strategy<Value = String> {
-            "[a-zA-Z][a-zA-Z0-9_]{0,10}"
+            "[a-z][a-z0-9_]{0,10}"
                 .prop_filter("目录名不能是 node_modules", |s| s != "node_modules")
         }
 
