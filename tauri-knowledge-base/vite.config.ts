@@ -8,6 +8,12 @@ const host = process.env.TAURI_DEV_HOST
 export default defineConfig(async () => ({
   plugins: [vue()],
 
+  // Monaco Editor 优化：将 monaco-editor 排除在 optimizeDeps 之外可能导致问题，
+  // 这里确保 Vite 正确处理 Monaco 的 ESM 模块
+  optimizeDeps: {
+    include: ['monaco-editor'],
+  },
+
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
   // 1. prevent Vite from obscuring rust errors

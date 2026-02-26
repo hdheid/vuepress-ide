@@ -215,7 +215,7 @@
   - 确保所有测试通过，询问用户是否有问题
 
 - [ ] 9. Markdown 编辑器
-  - [ ] 9.1 集成 Monaco Editor
+  - [x] 9.1 集成 Monaco Editor
     - 安装和配置 Monaco Editor
     - 创建 EditorPane 组件
     - 配置 Markdown 语法高亮

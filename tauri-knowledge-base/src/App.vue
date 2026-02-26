@@ -10,6 +10,7 @@
   import ProjectWizard from './components/ProjectWizard.vue'
   import StatusBar from './components/StatusBar.vue'
   import FileTree from './components/FileTree.vue'
+  import EditorPane from './components/EditorPane.vue'
 
   // 使用环境 store
   const environmentStore = useEnvironmentStore()
@@ -116,12 +117,9 @@
               <FileTree @select-file="handleSelectFile" />
             </aside>
 
-            <!-- 主编辑区域（后续任务实现 Monaco Editor） -->
+            <!-- 主编辑区域 -->
             <div class="editor-main">
-              <div v-if="editorStore.hasFile" class="editor-placeholder">
-                <p>当前文件: {{ editorStore.fileName }}</p>
-                <p style="font-size: 12px; color: #999">编辑器将在后续任务中集成</p>
-              </div>
+              <EditorPane v-if="editorStore.hasFile" />
               <div v-else class="editor-empty">
                 <p style="color: #999">从左侧文件树中选择一个文件开始编辑</p>
               </div>
@@ -184,8 +182,7 @@
     overflow: hidden;
   }
 
-  /* 编辑器占位 */
-  .editor-placeholder,
+  /* 编辑器空状态 */
   .editor-empty {
     flex: 1;
     display: flex;
