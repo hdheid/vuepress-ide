@@ -31,6 +31,8 @@ portable-pty = "0.8"
 notify = "7"
 # 防抖支持：用于文件监控事件的防抖处理
 notify-debouncer-mini = "0.5"
+# Git 操作支持：用于获取文件 Git 状态
+git2 = "0.19"
 
 [dev-dependencies]
 proptest = "1"

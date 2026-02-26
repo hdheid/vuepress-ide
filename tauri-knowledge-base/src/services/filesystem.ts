@@ -33,6 +33,8 @@ export interface TreeNode {
   type: 'file' | 'directory'
   /** 子节点列表（仅目录有） */
   children?: TreeNode[]
+  /** Git 状态：modified, untracked, staged, conflict, clean, ignored */
+  gitStatus?: string
 }
 
 /**

@@ -106,8 +106,13 @@
       </span>
 
       <!-- 文件名 -->
-      <span class="tree-node-label" :class="{ 'tree-node-label--markdown': isMarkdown }">
+      <span class="tree-node-label" :class="gitLabelClass">
         {{ node.label }}
+      </span>
+
+      <!-- Git 状态指示器 -->
+      <span v-if="node.gitStatus" class="tree-node-git-status" :class="`git-status--${node.gitStatus}`" :title="gitStatusTitle">
+        {{ gitStatusChar }}
       </span>
     </div>
 
@@ -171,6 +176,42 @@
   const isMarkdown = computed(() => {
     const name = props.node.label.toLowerCase()
     return name.endsWith('.md') || name.endsWith('.markdown')
+  })
+
+  /** Git 状态对应的单字符标识 */
+  const gitStatusChar = computed(() => {
+    switch (props.node.gitStatus) {
+      case 'modified': return 'M'
+      case 'staged': return 'S'
+      case 'untracked': return 'U'
+      case 'conflict': return 'C'
+      case 'ignored': return 'I'
+      default: return ''
+    }
+  })
+
+  /** Git 状态的中文提示文本 */
+  const gitStatusTitle = computed(() => {
+    switch (props.node.gitStatus) {
+      case 'modified': return '已修改'
+      case 'staged': return '已暂存'
+      case 'untracked': return '未跟踪'
+      case 'conflict': return '存在冲突'
+      case 'ignored': return '已忽略'
+      default: return ''
+    }
+  })
+
+  /** 根据 Git 状态和文件类型计算文件名的 CSS 类 */
+  const gitLabelClass = computed(() => {
+    const classes: Record<string, boolean> = {
+      'tree-node-label--markdown': isMarkdown.value,
+    }
+    // Git 状态会覆盖 Markdown 高亮色
+    if (props.node.gitStatus && props.node.gitStatus !== 'ignored') {
+      classes[`tree-node-label--git-${props.node.gitStatus}`] = true
+    }
+    return classes
   })
 
   // ============================================================
@@ -269,6 +310,62 @@
   /* Markdown 文件名高亮 */
   .tree-node-label--markdown {
     color: var(--md-color, #5b9bd5);
+  }
+
+  /* ============================================================
+   * Git 状态样式
+   * ============================================================ */
+
+  /* Git 状态指示器（右侧单字符标记） */
+  .tree-node-git-status {
+    margin-left: auto;
+    padding-right: 8px;
+    font-size: 11px;
+    font-weight: 600;
+    flex-shrink: 0;
+    line-height: 1;
+  }
+
+  /* 已修改 - 橙黄色 */
+  .git-status--modified {
+    color: #e2a032;
+  }
+
+  /* 已暂存 - 绿色 */
+  .git-status--staged {
+    color: #18a058;
+  }
+
+  /* 未跟踪 - 绿色（新文件） */
+  .git-status--untracked {
+    color: #73c991;
+  }
+
+  /* 冲突 - 红色 */
+  .git-status--conflict {
+    color: #e55050;
+  }
+
+  /* 已忽略 - 灰色 */
+  .git-status--ignored {
+    color: #888;
+  }
+
+  /* Git 状态对文件名颜色的影响 */
+  .tree-node-label--git-modified {
+    color: #e2a032;
+  }
+
+  .tree-node-label--git-staged {
+    color: #18a058;
+  }
+
+  .tree-node-label--git-untracked {
+    color: #73c991;
+  }
+
+  .tree-node-label--git-conflict {
+    color: #e55050;
   }
 
   /* 深色模式适配 */
