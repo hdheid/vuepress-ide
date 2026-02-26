@@ -28,11 +28,7 @@
               <n-radio-button value="npm">npm</n-radio-button>
             </n-radio-group>
             <!-- 包管理器校验状态 -->
-            <n-text
-              v-if="packageManagerStatus === 'checking'"
-              depth="3"
-              style="font-size: 13px"
-            >
+            <n-text v-if="packageManagerStatus === 'checking'" depth="3" style="font-size: 13px">
               正在检测 {{ packageManager }} ...
             </n-text>
             <n-text
@@ -40,7 +36,9 @@
               type="success"
               style="font-size: 13px"
             >
-              ✓ {{ packageManager }} 已安装{{ packageManagerVersion ? ` (${packageManagerVersion})` : '' }}
+              ✓ {{ packageManager }} 已安装{{
+                packageManagerVersion ? ` (${packageManagerVersion})` : ''
+              }}
             </n-text>
             <n-text
               v-else-if="packageManagerStatus === 'not_installed'"
@@ -91,17 +89,13 @@
           v-else-if="exitCode === 0"
           status="success"
           title="项目创建成功"
-          :description="detectedProjectPath
-            ? `已检测到项目: ${detectedProjectPath}`
-            : '请点击下方按钮打开项目'"
+          :description="
+            detectedProjectPath ? `已检测到项目: ${detectedProjectPath}` : '请点击下方按钮打开项目'
+          "
           size="small"
         >
           <template #footer>
-            <n-button
-              type="primary"
-              :loading="isOpeningProject"
-              @click="handleOpenCreatedProject"
-            >
+            <n-button type="primary" :loading="isOpeningProject" @click="handleOpenCreatedProject">
               打开项目
             </n-button>
           </template>
@@ -129,19 +123,14 @@
     <template #footer>
       <n-space justify="space-between" style="width: 100%">
         <!-- 左侧：上一步按钮（仅步骤 2 且未启动终端时显示） -->
-        <n-button
-          v-if="currentStep === 2 && !ptyRunning && exitCode === null"
-          @click="prevStep"
-        >
+        <n-button v-if="currentStep === 2 && !ptyRunning && exitCode === null" @click="prevStep">
           上一步
         </n-button>
         <div v-else />
 
         <!-- 右侧：操作按钮 -->
         <n-space>
-          <n-button v-if="canClose" @click="handleClose">
-            取消
-          </n-button>
+          <n-button v-if="canClose" @click="handleClose"> 取消 </n-button>
           <!-- 步骤 1 的"创建"按钮 -->
           <n-button
             v-if="currentStep === 1"
@@ -256,10 +245,7 @@
 
   /** 是否可以点击"创建"按钮 */
   const canCreate = computed(() => {
-    return (
-      targetDir.value !== '' &&
-      packageManagerStatus.value === 'installed'
-    )
+    return targetDir.value !== '' && packageManagerStatus.value === 'installed'
   })
 
   // ========== 步骤 1 方法 ==========

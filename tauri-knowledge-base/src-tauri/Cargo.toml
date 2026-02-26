@@ -27,6 +27,10 @@ dirs = "5"
 tauri-plugin-dialog = "2"
 # PTY 支持：用于创建交互式终端进程
 portable-pty = "0.8"
+# 文件系统监控：用于检测文件变化并通知前端
+notify = "7"
+# 防抖支持：用于文件监控事件的防抖处理
+notify-debouncer-mini = "0.5"
 
 [dev-dependencies]
 proptest = "1"

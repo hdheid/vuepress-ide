@@ -174,7 +174,6 @@ interface EnvironmentInfo {
 
 完整的使用示例请参考 `src/examples/environment-usage.ts`。
 
-
 ## PtyService
 
 PTY（伪终端）服务，用于项目创建向导中的交互式终端功能。通过 Rust 后端的 PTY 模块启动交互式进程，前端使用 xterm.js 渲染终端界面。
@@ -301,13 +300,13 @@ unlistenExit()
 ```typescript
 /** PTY 输出数据事件载荷 */
 interface PtyDataPayload {
-  id: number    // PTY 进程 ID
-  data: string  // 终端输出数据
+  id: number // PTY 进程 ID
+  data: string // 终端输出数据
 }
 
 /** PTY 进程退出事件载荷 */
 interface PtyExitPayload {
-  id: number      // PTY 进程 ID
+  id: number // PTY 进程 ID
   exit_code: number // 进程退出码（0=成功，非0=失败）
 }
 

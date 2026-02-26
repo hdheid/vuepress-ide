@@ -20,11 +20,7 @@
       </div>
 
       <!-- 包管理器信息：显示所有已安装的包管理器 -->
-      <div
-        v-for="mgr in environmentStore.installedManagers"
-        :key="mgr.name"
-        class="status-item"
-      >
+      <div v-for="mgr in environmentStore.installedManagers" :key="mgr.name" class="status-item">
         <n-icon
           :component="PackageIcon"
           :size="16"

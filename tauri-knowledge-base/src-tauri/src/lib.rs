@@ -1,11 +1,18 @@
 // 环境检测模块
 mod environment;
+// 文件系统操作模块
+mod filesystem;
 // 项目管理模块
 mod project;
 // PTY（伪终端）管理模块
 mod pty;
 
 use environment::{check_nodejs, get_nodejs_version, check_package_manager};
+use filesystem::{
+    read_file, write_file, get_directory_tree,
+    create_file, create_directory, rename_path, delete_path,
+    watch_directory, unwatch_directory, FileWatcherManager,
+};
 use project::{validate_project, get_recent_projects, add_recent_project, list_subdirectories};
 use pty::{spawn_pty_process, write_pty_input, kill_pty_process, resize_pty, PtyManager};
 
@@ -23,6 +30,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         // 注册 PtyManager 为全局状态，所有 PTY 命令共享此实例
         .manage(PtyManager::new())
+        // 注册 FileWatcherManager 为全局状态，所有文件监控命令共享此实例
+        .manage(FileWatcherManager::new())
         .invoke_handler(tauri::generate_handler![
             greet,
             check_nodejs,
@@ -36,7 +45,18 @@ pub fn run() {
             spawn_pty_process,
             write_pty_input,
             kill_pty_process,
-            resize_pty
+            resize_pty,
+            // 文件系统操作命令
+            read_file,
+            write_file,
+            get_directory_tree,
+            create_file,
+            create_directory,
+            rename_path,
+            delete_path,
+            // 文件系统监控命令
+            watch_directory,
+            unwatch_directory
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -207,7 +207,9 @@
           warnings.push('缺少 package.json 文件')
         }
         if (!validation.has_vuepress_config) {
-          warnings.push('缺少 VuePress 配置文件（需要 .vuepress/config.ts 或 docs/.vuepress/config.ts）')
+          warnings.push(
+            '缺少 VuePress 配置文件（需要 .vuepress/config.ts 或 docs/.vuepress/config.ts）'
+          )
         }
 
         // 使用 Naive UI 对话框询问用户是否仍要打开
@@ -264,7 +266,9 @@
           warnings.push('缺少 package.json 文件')
         }
         if (!validation.has_vuepress_config) {
-          warnings.push('缺少 VuePress 配置文件（需要 .vuepress/config.ts 或 docs/.vuepress/config.ts）')
+          warnings.push(
+            '缺少 VuePress 配置文件（需要 .vuepress/config.ts 或 docs/.vuepress/config.ts）'
+          )
         }
 
         dialog.warning({
