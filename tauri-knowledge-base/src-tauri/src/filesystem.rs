@@ -2190,7 +2190,7 @@ mod tests {
             }
         }
 
-        // ===== 属性 32.5: 空内容到有内容的转换 =====
+        // ===== 属性 32.5: 空内容到有内容的转换（空 → 有内容） =====
         // 模拟用户从空文件开始输入的场景
         proptest! {
             /// **Validates: Requirements 2.2**
@@ -2234,6 +2234,364 @@ mod tests {
                     &final_content, &accumulated,
                     "从空文件开始的所有输入必须被完整捕获"
                 );
+            }
+        }
+    }
+
+    // ============================================================
+    // 属性 7: 未保存状态指示准确性
+    //
+    // 验证需求 2.4: WHEN 用户修改文件内容
+    //              THEN THE Application SHALL 在文件标签或标题栏显示未保存状态指示器
+    //
+    // 编辑器的未保存状态（isDirty）通过比较当前内容与原始内容来判断：
+    //   isDirty = (content !== originalContent)
+    //
+    // 这个判断的正确性完全依赖于后端 read_file / write_file 的精确性：
+    // - read_file 加载的 originalContent 必须与磁盘内容完全一致
+    // - write_file 保存后再 read_file，必须返回完全相同的内容
+    //   （这样保存后 isDirty 才能正确回到 false）
+    // - 任何微小的内容差异（如尾部空白、换行符变化）都会导致
+    //   isDirty 误判，给用户带来困惑
+    //
+    // 本属性测试从后端角度验证这些不变量，确保前端的字符串比较
+    // 能够准确反映文件的真实保存状态。
+    // ============================================================
+
+    mod prop_unsaved_indicator_accuracy {
+        use super::*;
+        use proptest::prelude::*;
+        use std::fs;
+        use tempfile::TempDir;
+
+        /// 创建临时测试目录
+        fn create_temp_dir() -> TempDir {
+            tempfile::tempdir().expect("创建临时目录失败")
+        }
+
+        /// 生成任意 UTF-8 文件内容（模拟编辑器中的各种文本）
+        fn arbitrary_content_strategy() -> impl Strategy<Value = String> {
+            prop::string::string_regex("[ -~\n\t\r]{0,2000}")
+                .unwrap()
+        }
+
+        /// 生成包含中文和 Markdown 语法的内容
+        fn markdown_content_strategy() -> impl Strategy<Value = String> {
+            let fragments = prop::sample::select(vec![
+                "# 标题\n".to_string(),
+                "这是中文内容。\n".to_string(),
+                "Hello world\n".to_string(),
+                "**粗体** *斜体*\n".to_string(),
+                "- 列表项\n".to_string(),
+                "```code```\n".to_string(),
+                "> 引用\n".to_string(),
+                "\n".to_string(),
+                "".to_string(),
+            ]);
+            proptest::collection::vec(fragments, 1..=5)
+                .prop_map(|parts| parts.join(""))
+        }
+
+        /// 生成保证与原始内容不同的修改内容
+        /// 通过在原始内容基础上追加、删除或替换字符来生成
+        fn modification_strategy() -> impl Strategy<Value = String> {
+            prop::sample::select(vec![
+                // 追加字符
+                "x".to_string(),
+                " ".to_string(),
+                "\n".to_string(),
+                "新增内容".to_string(),
+                "!".to_string(),
+                // 完全不同的内容
+                "完全不同的文本".to_string(),
+                "different content".to_string(),
+            ])
+        }
+
+        // ===== 属性 7.1: 保存后 isDirty 应为 false =====
+        // 模拟编辑器的完整流程：加载文件 → 修改内容 → 保存 → 重新加载
+        // 保存后重新加载的内容必须与保存时的内容完全一致，
+        // 这样 isDirty = (content !== originalContent) 才能正确为 false
+        proptest! {
+            /// **Validates: Requirements 2.4**
+            /// 属性 7.1: 保存后 isDirty 应为 false - 文件保存后重新加载，
+            /// 内容必须与保存时完全一致，确保 isDirty 正确回到 false
+            ///
+            /// 模拟流程：
+            /// 1. 加载文件 → originalContent = read_file()
+            /// 2. 用户编辑 → content 变化 → isDirty = true
+            /// 3. 保存文件 → write_file(content)
+            /// 4. 更新 originalContent = content → isDirty = false
+            /// 5. 验证：read_file() == content（确保下次打开时状态正确）
+            #[test]
+            fn prop_save_then_reload_content_matches(
+                original in arbitrary_content_strategy(),
+                modification in modification_strategy(),
+            ) {
+                let dir = create_temp_dir();
+                let file_path = dir.path().join("dirty_test.md");
+                let path_str = file_path.to_string_lossy().to_string();
+
+                let rt = tokio::runtime::Runtime::new().unwrap();
+
+                // 步骤 1: 创建初始文件（模拟已有文件）
+                rt.block_on(write_file(path_str.clone(), original.clone()))
+                    .unwrap();
+
+                // 步骤 2: 加载文件（模拟编辑器打开文件）
+                let loaded_original = rt.block_on(read_file(path_str.clone())).unwrap();
+                // originalContent 必须与写入内容一致
+                prop_assert_eq!(
+                    &loaded_original, &original,
+                    "加载的 originalContent 必须与磁盘内容一致"
+                );
+
+                // 步骤 3: 模拟用户编辑（追加修改内容）
+                let edited_content = format!("{}{}", original, modification);
+
+                // 步骤 4: 保存编辑后的内容
+                rt.block_on(write_file(path_str.clone(), edited_content.clone()))
+                    .unwrap();
+
+                // 步骤 5: 重新加载文件（模拟保存后更新 originalContent）
+                let reloaded = rt.block_on(read_file(path_str)).unwrap();
+
+                // 核心断言：重新加载的内容必须与保存的内容完全一致
+                // 这确保了 isDirty = (content !== originalContent) 为 false
+                prop_assert_eq!(
+                    &reloaded, &edited_content,
+                    "保存后重新加载的内容必须与保存时的内容完全一致，\
+                     否则 isDirty 会误判为 true"
+                );
+            }
+        }
+
+        // ===== 属性 7.2: 未修改内容的 isDirty 应为 false =====
+        // 当用户打开文件但没有做任何修改时，
+        // content 应与 originalContent 完全相等
+        proptest! {
+            /// **Validates: Requirements 2.4**
+            /// 属性 7.2: 未修改内容的 isDirty 应为 false - 打开文件后不做修改，
+            /// 两次 read_file 返回的内容必须完全一致
+            ///
+            /// 验证 read_file 不会引入任何隐式变化（如尾部换行、
+            /// 空白规范化、编码转换等），确保未修改的文件不会被误标为"已修改"。
+            #[test]
+            fn prop_unmodified_content_stays_clean(
+                content in arbitrary_content_strategy(),
+            ) {
+                let dir = create_temp_dir();
+                let file_path = dir.path().join("clean_test.md");
+                let path_str = file_path.to_string_lossy().to_string();
+
+                let rt = tokio::runtime::Runtime::new().unwrap();
+
+                // 创建文件
+                fs::write(&file_path, &content).unwrap();
+
+                // 第一次加载（模拟 originalContent）
+                let original_content = rt.block_on(read_file(path_str.clone())).unwrap();
+
+                // 第二次加载（模拟 content，即编辑器当前显示的内容）
+                let current_content = rt.block_on(read_file(path_str)).unwrap();
+
+                // 核心断言：两次加载的内容必须完全一致
+                // 这确保了 isDirty = (content !== originalContent) 为 false
+                prop_assert_eq!(
+                    &current_content, &original_content,
+                    "未修改的文件两次加载内容必须一致，否则会误显示未保存指示器"
+                );
+            }
+        }
+
+        // ===== 属性 7.3: 修改后内容不等于原始内容 =====
+        // 当用户确实修改了文件内容时，修改后的内容必须与原始内容不同，
+        // 这样 isDirty 才能正确为 true
+        proptest! {
+            /// **Validates: Requirements 2.4**
+            /// 属性 7.3: 修改后内容不等于原始内容 - 当文件被修改后，
+            /// 修改后的内容与原始内容的字符串比较必须返回不相等
+            ///
+            /// 验证后端的内容处理不会意外地将不同内容"规范化"为相同内容，
+            /// 确保 isDirty 能正确检测到用户的修改。
+            #[test]
+            fn prop_modified_content_detected_as_dirty(
+                original in arbitrary_content_strategy(),
+                suffix in modification_strategy(),
+            ) {
+                let dir = create_temp_dir();
+                let file_path = dir.path().join("modified_test.md");
+                let path_str = file_path.to_string_lossy().to_string();
+
+                let rt = tokio::runtime::Runtime::new().unwrap();
+
+                // 写入原始内容
+                rt.block_on(write_file(path_str.clone(), original.clone()))
+                    .unwrap();
+
+                // 加载原始内容（模拟 originalContent）
+                let loaded_original = rt.block_on(read_file(path_str.clone())).unwrap();
+
+                // 构造修改后的内容（追加后缀，保证不同）
+                let modified = format!("{}{}", loaded_original, suffix);
+
+                // 写入修改后的内容
+                rt.block_on(write_file(path_str.clone(), modified.clone()))
+                    .unwrap();
+
+                // 重新加载修改后的内容
+                let loaded_modified = rt.block_on(read_file(path_str)).unwrap();
+
+                // 核心断言：修改后的内容必须与原始内容不同
+                // 这确保了 isDirty = (content !== originalContent) 为 true
+                prop_assert_ne!(
+                    &loaded_modified, &loaded_original,
+                    "修改后的内容必须与原始内容不同，否则 isDirty 会误判为 false"
+                );
+            }
+        }
+
+        // ===== 属性 7.4: 撤销所有修改后 isDirty 应为 false =====
+        // 模拟用户修改内容后又撤销回原始内容的场景：
+        // 当 content 恢复为 originalContent 时，isDirty 应为 false
+        proptest! {
+            /// **Validates: Requirements 2.4**
+            /// 属性 7.4: 撤销所有修改后 isDirty 应为 false - 用户修改后撤销回原始内容，
+            /// 保存后重新加载的内容必须与最初的原始内容完全一致
+            ///
+            /// 模拟流程：
+            /// 1. 加载文件 → originalContent
+            /// 2. 修改内容 → isDirty = true
+            /// 3. 撤销修改（恢复为 originalContent）→ isDirty = false
+            /// 4. 保存 originalContent → write_file
+            /// 5. 重新加载 → 必须与 originalContent 一致
+            #[test]
+            fn prop_undo_to_original_clears_dirty(
+                content in arbitrary_content_strategy(),
+                modification in modification_strategy(),
+            ) {
+                let dir = create_temp_dir();
+                let file_path = dir.path().join("undo_test.md");
+                let path_str = file_path.to_string_lossy().to_string();
+
+                let rt = tokio::runtime::Runtime::new().unwrap();
+
+                // 步骤 1: 创建并加载原始文件
+                rt.block_on(write_file(path_str.clone(), content.clone()))
+                    .unwrap();
+                let original = rt.block_on(read_file(path_str.clone())).unwrap();
+
+                // 步骤 2: 模拟修改（写入不同内容）
+                let modified = format!("{}{}", content, modification);
+                rt.block_on(write_file(path_str.clone(), modified.clone()))
+                    .unwrap();
+
+                // 步骤 3: 模拟撤销（恢复为原始内容并保存）
+                rt.block_on(write_file(path_str.clone(), original.clone()))
+                    .unwrap();
+
+                // 步骤 4: 重新加载
+                let restored = rt.block_on(read_file(path_str)).unwrap();
+
+                // 核心断言：恢复后的内容必须与原始内容完全一致
+                // 这确保了撤销后 isDirty = (content !== originalContent) 为 false
+                prop_assert_eq!(
+                    &restored, &original,
+                    "撤销修改后恢复的内容必须与原始内容完全一致，\
+                     否则 isDirty 无法正确回到 false"
+                );
+            }
+        }
+
+        // ===== 属性 7.5: Markdown 内容的未保存状态精确性 =====
+        // 对于包含各种 Markdown 语法和中文字符的内容，
+        // 未保存状态判断必须同样精确
+        proptest! {
+            /// **Validates: Requirements 2.4**
+            /// 属性 7.5: Markdown 内容的未保存状态精确性 - 包含复杂 Markdown 语法
+            /// 和中文字符的内容，保存后重新加载必须完全一致
+            ///
+            /// VuePress 知识库的文件包含丰富的 Markdown 语法（标题、列表、代码块、
+            /// 引用等）和中文字符，这些内容在保存/加载过程中不能有任何变化，
+            /// 否则会导致未保存指示器误报。
+            #[test]
+            fn prop_markdown_dirty_state_accurate(
+                content in markdown_content_strategy(),
+            ) {
+                let dir = create_temp_dir();
+                let file_path = dir.path().join("md_dirty_test.md");
+                let path_str = file_path.to_string_lossy().to_string();
+
+                let rt = tokio::runtime::Runtime::new().unwrap();
+
+                // 写入 Markdown 内容
+                rt.block_on(write_file(path_str.clone(), content.clone()))
+                    .unwrap();
+
+                // 加载为 originalContent
+                let original = rt.block_on(read_file(path_str.clone())).unwrap();
+
+                // 不做修改，直接保存（模拟用户按 Ctrl+S 但没有修改）
+                rt.block_on(write_file(path_str.clone(), original.clone()))
+                    .unwrap();
+
+                // 重新加载
+                let reloaded = rt.block_on(read_file(path_str)).unwrap();
+
+                // 核心断言：未修改的 Markdown 内容保存后必须完全一致
+                prop_assert_eq!(
+                    &reloaded, &original,
+                    "Markdown 内容保存后重新加载必须完全一致，\
+                     不能因为特殊字符导致 isDirty 误报"
+                );
+
+                // 额外断言：与最初写入的内容也必须一致
+                prop_assert_eq!(
+                    &reloaded, &content,
+                    "Markdown 内容经过 write → read → write → read 后必须保持不变"
+                );
+            }
+        }
+
+        // ===== 属性 7.6: 多次保存不改变内容 =====
+        // 对同一内容多次保存，每次保存后加载的内容都必须一致
+        // 确保 isDirty 在多次保存后始终为 false
+        proptest! {
+            /// **Validates: Requirements 2.4**
+            /// 属性 7.6: 多次保存幂等性 - 对同一内容多次保存后加载，
+            /// 每次结果都必须与原始内容一致
+            ///
+            /// 确保 write_file 不会在多次调用后引入累积的微小变化
+            /// （如重复的 BOM 标记、换行符转换等），导致 isDirty 逐渐偏移。
+            #[test]
+            fn prop_multiple_saves_idempotent(
+                content in arbitrary_content_strategy(),
+                save_count in 2..6usize,
+            ) {
+                let dir = create_temp_dir();
+                let file_path = dir.path().join("multi_save.md");
+                let path_str = file_path.to_string_lossy().to_string();
+
+                let rt = tokio::runtime::Runtime::new().unwrap();
+
+                // 首次写入并加载（建立 originalContent 基准）
+                rt.block_on(write_file(path_str.clone(), content.clone()))
+                    .unwrap();
+                let baseline = rt.block_on(read_file(path_str.clone())).unwrap();
+
+                // 多次保存同一内容
+                for i in 0..save_count {
+                    rt.block_on(write_file(path_str.clone(), baseline.clone()))
+                        .unwrap();
+                    let reloaded = rt.block_on(read_file(path_str.clone())).unwrap();
+
+                    // 每次保存后加载的内容都必须与基准一致
+                    prop_assert_eq!(
+                        &reloaded, &baseline,
+                        "第 {} 次保存后加载的内容应与基准一致",
+                        i + 1
+                    );
+                }
             }
         }
     }
