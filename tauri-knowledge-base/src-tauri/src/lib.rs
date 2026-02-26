@@ -6,7 +6,7 @@ mod project;
 mod pty;
 
 use environment::{check_nodejs, get_nodejs_version, check_package_manager};
-use project::{validate_project, get_recent_projects, add_recent_project, create_vuepress_project, list_subdirectories};
+use project::{validate_project, get_recent_projects, add_recent_project, list_subdirectories};
 use pty::{spawn_pty_process, write_pty_input, kill_pty_process, resize_pty, PtyManager};
 
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
@@ -31,7 +31,6 @@ pub fn run() {
             validate_project,
             get_recent_projects,
             add_recent_project,
-            create_vuepress_project,
             list_subdirectories,
             // PTY 终端管理命令
             spawn_pty_process,

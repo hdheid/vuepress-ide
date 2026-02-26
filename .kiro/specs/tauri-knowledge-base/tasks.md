@@ -111,7 +111,7 @@
     - 处理无效项目警告
     - _需求: 4.10, 4.11, 4.12_
 
-- [ ] 5b. 项目创建向导重构（交互式终端方案）
+- [x] 5b. 项目创建向导重构（交互式终端方案）
   - [x] 5b.1 添加 PTY 依赖
     - Rust 端添加 `portable-pty` crate 到 Cargo.toml
     - 前端安装 `@xterm/xterm` 和 `@xterm/addon-fit`
@@ -158,7 +158,7 @@
     - 失败时在终端下方显示错误提示和重试按钮
     - _需求: 3.10, 3.11, 3.12_
   
-  - [ ] 5b.7 清理旧的项目创建代码
+  - [x] 5b.7 清理旧的项目创建代码
     - 移除 Rust 端 `create_vuepress_project` 命令及相关结构体（`ProjectCreationConfig`、`ProjectCreationResult`、`build_creation_args`）
     - 移除前端 `ProjectService.createVuepressProject` 方法及相关接口
     - 移除 `lib.rs` 中 `create_vuepress_project` 的命令注册

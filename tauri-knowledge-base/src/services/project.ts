@@ -35,52 +35,6 @@ export interface RecentProjectData {
 }
 
 /**
- * 项目创建配置接口
- * 与 Rust 后端的 ProjectCreationConfig 结构体对应
- */
-export interface ProjectCreationConfig {
-  /** 项目保存的父目录 */
-  parentDir: string
-  /** 项目名称/目录名 */
-  projectName: string
-  /** 站点名称 */
-  siteName: string
-  /** 站点描述 */
-  siteDescription: string
-  /** 是否使用多语言 */
-  useMultiLanguage: boolean
-  /** 默认语言 */
-  defaultLanguage: string
-  /** 是否使用 TypeScript */
-  useTypeScript: boolean
-  /** 打包工具 */
-  bundler: string
-  /** 部署方式 */
-  deployment: string
-  /** 是否初始化 Git 仓库 */
-  initGit: boolean
-  /** 是否自动安装依赖 */
-  autoInstall: boolean
-  /** 包管理器 */
-  packageManager: string
-}
-
-/**
- * 项目创建结果接口
- * 与 Rust 后端的 ProjectCreationResult 结构体对应
- */
-export interface ProjectCreationResult {
-  /** 是否创建成功 */
-  success: boolean
-  /** 创建的项目路径 */
-  project_path: string
-  /** 输出日志 */
-  logs: string[]
-  /** 错误信息 */
-  error: string | null
-}
-
-/**
  * 项目管理服务
  * 封装所有项目管理相关的 IPC 调用
  */
@@ -159,27 +113,4 @@ export class ProjectService {
     }
   }
 
-  /**
-   * 创建 VuePress 项目
-   * 调用 Rust 后端执行项目创建命令
-   *
-   * @param config - 项目创建配置
-   * @returns 创建结果（包含成功/失败状态和日志）
-   * @throws 如果创建过程中出错，抛出错误信息
-   *
-   * 需求: 4.4 - 使用配置的包管理器执行创建命令
-   * 需求: 4.5 - 以非交互模式传递配置参数
-   */
-  static async createVuepressProject(
-    config: ProjectCreationConfig
-  ): Promise<ProjectCreationResult> {
-    try {
-      const result = await invoke<ProjectCreationResult>('create_vuepress_project', {
-        config,
-      })
-      return result
-    } catch (error) {
-      throw new Error(`创建项目失败: ${error}`)
-    }
-  }
 }
