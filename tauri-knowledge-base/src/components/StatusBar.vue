@@ -1,8 +1,27 @@
 <template>
   <div class="status-bar">
     <div class="status-bar-left">
-      <!-- 左侧：文件路径等信息（预留） -->
-      <span class="status-item">就绪</span>
+      <!-- 左侧：文件路径和编辑器信息 -->
+      <span v-if="editorStore.hasFile" class="status-item" :title="editorStore.filePath">
+        {{ editorStore.filePath }}
+        <span v-if="editorStore.isDirty" class="dirty-dot">●</span>
+      </span>
+      <span v-else class="status-item">就绪</span>
+
+      <!-- 光标位置 -->
+      <span v-if="editorStore.hasFile" class="status-item">
+        行 {{ editorStore.cursorPosition.line }}, 列 {{ editorStore.cursorPosition.column }}
+      </span>
+
+      <!-- 字符数和行数 -->
+      <span v-if="editorStore.hasFile" class="status-item">
+        {{ editorStore.charCount }} 字符 · {{ editorStore.lineCount }} 行
+      </span>
+
+      <!-- 保存状态 -->
+      <span v-if="editorStore.isSaving" class="status-item saving">
+        保存中...
+      </span>
     </div>
 
     <div class="status-bar-right">
@@ -42,9 +61,13 @@
   import { h } from 'vue'
   import { NIcon, NSpin } from 'naive-ui'
   import { useEnvironmentStore } from '../stores/environment'
+  import { useEditorStore } from '../stores/editor'
 
   // 使用环境 store
   const environmentStore = useEnvironmentStore()
+
+  // 使用编辑器 store
+  const editorStore = useEditorStore()
 
   // Node.js 图标（简单的 SVG 图标）
   const NodejsIcon = () =>
@@ -117,6 +140,18 @@
 
   .status-item:hover {
     background-color: var(--n-color-hover);
+  }
+
+  /* 未保存指示圆点 */
+  .dirty-dot {
+    color: #e8a300;
+    font-size: 10px;
+    margin-left: 4px;
+  }
+
+  /* 保存中状态 */
+  .saving {
+    color: #e8a300;
   }
 
   /* 深色模式适配 */
