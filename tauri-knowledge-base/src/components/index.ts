@@ -3,3 +3,5 @@ export { default as NodejsNotInstalledDialog } from './NodejsNotInstalledDialog.
 export { default as StatusBar } from './StatusBar.vue'
 export { default as WelcomeScreen } from './WelcomeScreen.vue'
 export { default as ProjectWizard } from './ProjectWizard.vue'
+export { default as FileTree } from './FileTree.vue'
+export { default as FileTreeNode } from './FileTreeNode.vue'

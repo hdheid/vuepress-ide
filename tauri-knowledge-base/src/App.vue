@@ -3,16 +3,25 @@
   import { NMessageProvider, NDialogProvider } from 'naive-ui'
   import { useEnvironmentStore } from './stores/environment'
   import { useProjectStore } from './stores/project'
+  import { useEditorStore } from './stores/editor'
+  import { useFileSystemStore } from './stores/filesystem'
   import NodejsNotInstalledDialog from './components/NodejsNotInstalledDialog.vue'
   import WelcomeScreen from './components/WelcomeScreen.vue'
   import ProjectWizard from './components/ProjectWizard.vue'
   import StatusBar from './components/StatusBar.vue'
+  import FileTree from './components/FileTree.vue'
 
   // 使用环境 store
   const environmentStore = useEnvironmentStore()
 
   // 使用项目 store
   const projectStore = useProjectStore()
+
+  // 使用编辑器 store
+  const editorStore = useEditorStore()
+
+  // 使用文件系统 store
+  const fileSystemStore = useFileSystemStore()
 
   // 对话框显示状态
   const showNodejsDialog = ref(false)
@@ -52,6 +61,31 @@
     console.log('项目已创建:', path)
   }
 
+  /**
+   * 处理文件树中选择文件
+   * 读取文件内容并加载到编辑器 store
+   */
+  const handleSelectFile = async (path: string) => {
+    try {
+      const content = await fileSystemStore.readFile(path)
+      // 从路径中提取文件名
+      const separator = path.includes('\\') ? '\\' : '/'
+      const name = path.split(separator).pop() || ''
+      editorStore.loadFile(
+        {
+          path,
+          name,
+          type: 'file',
+          size: content.length,
+          modified: Date.now(),
+        },
+        content
+      )
+    } catch (err) {
+      console.error('打开文件失败:', err)
+    }
+  }
+
   // 组件挂载时检查环境
   onMounted(() => {
     checkEnvironment()
@@ -75,10 +109,23 @@
           <!-- 未打开项目时显示欢迎界面 -->
           <WelcomeScreen v-if="!projectStore.hasProject" @create-project="handleCreateProject" />
 
-          <!-- 已打开项目时显示编辑器布局（后续任务实现） -->
+          <!-- 已打开项目时显示编辑器布局 -->
           <div v-else class="editor-layout">
-            <p>项目已打开: {{ projectStore.projectName }}</p>
-            <p>路径: {{ projectStore.projectPath }}</p>
+            <!-- 左侧文件树面板 -->
+            <aside class="file-tree-panel">
+              <FileTree @select-file="handleSelectFile" />
+            </aside>
+
+            <!-- 主编辑区域（后续任务实现 Monaco Editor） -->
+            <div class="editor-main">
+              <div v-if="editorStore.hasFile" class="editor-placeholder">
+                <p>当前文件: {{ editorStore.fileName }}</p>
+                <p style="font-size: 12px; color: #999">编辑器将在后续任务中集成</p>
+              </div>
+              <div v-else class="editor-empty">
+                <p style="color: #999">从左侧文件树中选择一个文件开始编辑</p>
+              </div>
+            </div>
           </div>
         </main>
 
@@ -111,14 +158,47 @@
     overflow: auto;
   }
 
-  /* 编辑器布局占位（后续任务实现） */
+  /* 编辑器布局：左侧文件树 + 右侧编辑区 */
   .editor-layout {
+    flex: 1;
+    display: flex;
+    overflow: hidden;
+  }
+
+  /* 文件树面板 */
+  .file-tree-panel {
+    width: 240px;
+    min-width: 180px;
+    max-width: 400px;
+    border-right: 1px solid #e8e8e8;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  /* 主编辑区域 */
+  .editor-main {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  /* 编辑器占位 */
+  .editor-placeholder,
+  .editor-empty {
     flex: 1;
     display: flex;
     flex-direction: column;
     justify-content: center;
     align-items: center;
     padding: 2rem;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .file-tree-panel {
+      border-right-color: #404040;
+    }
   }
 </style>
 
