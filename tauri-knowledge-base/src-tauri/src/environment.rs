@@ -12,8 +12,47 @@ pub struct PackageManagerInfo {
     pub installed: bool,
 }
 
+/// 跨平台执行命令的辅助函数
+///
+/// 在 Windows 上通过 `cmd /C` 执行命令，确保能正确继承系统 PATH 环境变量，
+/// 找到 node、npm、pnpm 等全局安装的命令。
+/// 同时设置 CREATE_NO_WINDOW 标志，避免弹出控制台窗口。
+/// 在 macOS/Linux 上直接执行命令。
+///
+/// # 参数
+/// - `program` - 要执行的程序名称（如 "node"、"npm"、"pnpm"）
+/// - `args` - 命令参数列表
+///
+/// # 返回值
+/// - `Ok(Output)` - 命令执行结果
+/// - `Err(std::io::Error)` - 命令执行失败
+fn run_command(program: &str, args: &[&str]) -> std::io::Result<std::process::Output> {
+    let mut cmd = if cfg!(target_os = "windows") {
+        // Windows 上通过 cmd /C 执行，确保能找到 PATH 中的命令
+        let mut c = Command::new("cmd");
+        let mut cmd_args: Vec<&str> = vec!["/C", program];
+        cmd_args.extend_from_slice(args);
+        c.args(&cmd_args);
+        c
+    } else {
+        // macOS/Linux 直接执行
+        let mut c = Command::new(program);
+        c.args(args);
+        c
+    };
+
+    // Windows 上隐藏控制台窗口，避免闪烁
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    }
+
+    cmd.output()
+}
+
 /// 检查 Node.js 是否已安装
-/// 
+///
 /// # 返回值
 /// - `Ok(true)` - Node.js 已安装
 /// - `Ok(false)` - Node.js 未安装
@@ -21,26 +60,24 @@ pub struct PackageManagerInfo {
 #[tauri::command]
 pub fn check_nodejs() -> Result<bool, String> {
     // 尝试执行 node --version 命令
-    let output = Command::new("node")
-        .arg("--version")
-        .output()
-        .map_err(|e| format!("无法执行 node 命令: {}", e))?;
-
-    // 检查命令是否成功执行
-    Ok(output.status.success())
+    match run_command("node", &["--version"]) {
+        Ok(output) => Ok(output.status.success()),
+        Err(_) => {
+            // 命令未找到，Node.js 未安装
+            Ok(false)
+        }
+    }
 }
 
 /// 获取 Node.js 版本号
-/// 
+///
 /// # 返回值
 /// - `Ok(String)` - Node.js 版本号，格式如 "v20.11.0"
 /// - `Err(String)` - 获取版本失败或 Node.js 未安装
 #[tauri::command]
 pub fn get_nodejs_version() -> Result<String, String> {
     // 执行 node --version 命令
-    let output = Command::new("node")
-        .arg("--version")
-        .output()
+    let output = run_command("node", &["--version"])
         .map_err(|e| format!("无法执行 node 命令: {}", e))?;
 
     // 检查命令是否成功
@@ -58,10 +95,10 @@ pub fn get_nodejs_version() -> Result<String, String> {
 }
 
 /// 检查指定的包管理器是否已安装
-/// 
+///
 /// # 参数
 /// - `manager` - 包管理器名称 ("npm" 或 "pnpm")
-/// 
+///
 /// # 返回值
 /// - `Ok(PackageManagerInfo)` - 包管理器信息
 /// - `Err(String)` - 检查过程中出错
@@ -74,9 +111,7 @@ pub fn check_package_manager(manager: String) -> Result<PackageManagerInfo, Stri
     };
 
     // 执行版本检查命令
-    let output = Command::new(&manager_name)
-        .arg("--version")
-        .output();
+    let output = run_command(&manager_name, &["--version"]);
 
     // 处理命令执行结果
     match output {

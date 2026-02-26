@@ -10,8 +10,11 @@ export const useEnvironmentStore = defineStore('environment', () => {
   // 状态
   const nodeVersion = ref<string | null>(null)
   const nodeInstalled = ref(false)
+  /** 当前优先使用的包管理器（优先 pnpm） */
   const packageManager = ref<'npm' | 'pnpm' | null>(null)
   const packageManagerVersion = ref<string | null>(null)
+  /** 所有已安装的包管理器信息列表 */
+  const installedManagers = ref<PackageManagerInfo[]>([])
   const isChecking = ref(false)
   const error = ref<string | null>(null)
 
@@ -22,6 +25,7 @@ export const useEnvironmentStore = defineStore('environment', () => {
     nodeInstalled: nodeInstalled.value,
     packageManager: packageManager.value,
     packageManagerVersion: packageManagerVersion.value,
+    installedManagers: installedManagers.value,
   }))
 
   // 方法
@@ -63,6 +67,7 @@ export const useEnvironmentStore = defineStore('environment', () => {
     nodeInstalled.value = false
     packageManager.value = null
     packageManagerVersion.value = null
+    installedManagers.value = []
     isChecking.value = false
     error.value = null
   }
@@ -92,6 +97,16 @@ export const useEnvironmentStore = defineStore('environment', () => {
         packageManager.value = null
         packageManagerVersion.value = null
       }
+
+      // 收集所有已安装的包管理器
+      const managers: PackageManagerInfo[] = []
+      if (envInfo.npm?.installed) {
+        managers.push(envInfo.npm)
+      }
+      if (envInfo.pnpm?.installed) {
+        managers.push(envInfo.pnpm)
+      }
+      installedManagers.value = managers
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : '环境检测失败'
       setError(errorMsg)
@@ -160,6 +175,7 @@ export const useEnvironmentStore = defineStore('environment', () => {
     nodeInstalled,
     packageManager,
     packageManagerVersion,
+    installedManagers,
     isChecking,
     error,
     // 计算属性

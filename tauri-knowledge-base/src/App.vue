@@ -5,6 +5,7 @@
   import { useProjectStore } from './stores/project'
   import NodejsNotInstalledDialog from './components/NodejsNotInstalledDialog.vue'
   import WelcomeScreen from './components/WelcomeScreen.vue'
+  import ProjectWizard from './components/ProjectWizard.vue'
   import StatusBar from './components/StatusBar.vue'
 
   // 使用环境 store
@@ -15,6 +16,9 @@
 
   // 对话框显示状态
   const showNodejsDialog = ref(false)
+
+  // 项目创建向导显示状态
+  const showProjectWizard = ref(false)
 
   // 检查环境
   const checkEnvironment = async () => {
@@ -37,9 +41,15 @@
     showNodejsDialog.value = false
   }
 
-  // 处理创建项目事件（向导将在任务 5 中实现）
+  // 处理创建项目事件
   const handleCreateProject = () => {
-    console.log('创建项目向导将在后续任务中实现')
+    showProjectWizard.value = true
+  }
+
+  // 处理项目创建成功
+  const handleProjectCreated = (path: string) => {
+    showProjectWizard.value = false
+    console.log('项目已创建:', path)
   }
 
   // 组件挂载时检查环境
@@ -71,6 +81,13 @@
             <p>路径: {{ projectStore.projectPath }}</p>
           </div>
         </main>
+
+        <!-- 项目创建向导 -->
+        <ProjectWizard
+          :visible="showProjectWizard"
+          @update:visible="showProjectWizard = $event"
+          @project-created="handleProjectCreated"
+        />
 
         <!-- 状态栏 -->
         <StatusBar />

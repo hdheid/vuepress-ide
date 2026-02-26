@@ -82,36 +82,28 @@ Tauri 知识库管理器是一个桌面应用程序，为用户提供高效的 M
 #### 验收标准
 
 1. WHEN 用户在欢迎界面点击"创建新的 VuePress 项目" THEN THE Application SHALL 显示项目创建向导
-2. THE Application SHALL 在项目创建向导中收集以下配置信息：
-   - 项目保存位置（父目录）
-   - 项目名称/目录名
-   - 站点名称
-   - 站点描述
-   - 是否使用多语言（默认：否）
-   - 站点默认语言（简体中文/English）
-   - 是否使用 TypeScript（默认：是）
-   - 打包工具选择（Vite/Webpack，默认：Vite）
-   - 部署方式（GitHub Pages/Netlify/Vercel/Custom，默认：Custom）
-   - 是否初始化 Git 仓库（默认：是）
-   - 是否自动安装依赖（默认：是）
-3. THE Application SHALL 提供项目模板预设选项：
-   - 快速开始（使用默认配置）
-   - 自定义配置（逐项配置）
-4. WHEN 用户确认创建项目 THEN THE Application SHALL 使用配置的包管理器执行创建命令：
-   - 使用 npm: `npm create vuepress-theme-plume@latest`
+2. THE Application SHALL 在项目创建向导中分两步收集配置信息：
+   - 步骤一：选择包管理器（npm 或 pnpm），并校验所选包管理器是否已安装
+   - 步骤二：选择新建项目的目标目录（父目录）
+3. WHEN 用户选择包管理器 THEN THE Application SHALL 调用后端检测该包管理器是否已安装
+4. WHEN 所选包管理器未安装 THEN THE Application SHALL 显示警告提示并阻止进入下一步
+5. WHEN 用户点击"创建"按钮 THEN THE Application SHALL 在向导中显示一个内嵌的交互式终端界面
+6. THE Application SHALL 在内嵌终端中自动执行以下命令：
    - 使用 pnpm: `pnpm create vuepress-theme-plume@latest`
-5. THE Application SHALL 以非交互模式传递配置参数到创建命令（如果 CLI 支持）
-6. THE Application SHALL 在创建过程中显示实时日志输出
-7. THE Application SHALL 显示创建进度指示器（初始化中、安装依赖中等）
-8. WHEN 项目创建成功 THEN THE Application SHALL 显示成功消息并自动打开新创建的项目
-9. WHEN 项目创建失败 THEN THE Application SHALL 显示详细错误信息并允许用户重试或修改配置
-10. WHEN 用户点击"打开现有项目" THEN THE Application SHALL 显示文件夹选择对话框
-11. WHEN 用户选择文件夹 THEN THE Application SHALL 验证该文件夹是否为有效的 VuePress 项目（检查 package.json 和 .vuepress 目录）
-12. WHEN 文件夹不是有效的 VuePress 项目 THEN THE Application SHALL 显示警告并询问用户是否仍要打开
-13. WHEN 项目打开成功 THEN THE Application SHALL 保存项目路径到最近打开列表
-14. THE Application SHALL 在欢迎界面显示最近打开的项目列表（最多 10 个）
-15. WHEN 用户点击最近项目 THEN THE Application SHALL 直接打开该项目
-16. THE Application SHALL 在项目列表中显示项目名称、路径和最后打开时间
+   - 使用 npm: `npm create vuepress-theme-plume@latest`
+7. THE Application SHALL 通过 Rust 后端的 PTY（伪终端）模块启动交互式进程，支持完整的终端交互能力
+8. THE Application SHALL 在前端使用 xterm.js 渲染终端界面，实时显示命令输出
+9. THE Application SHALL 支持用户在内嵌终端中通过键盘交互选择 CLI 提供的配置选项（如项目名称、语言、打包工具等）
+10. THE Application SHALL 监控 PTY 进程的退出状态，当进程正常退出（exit code 0）时判定为创建成功
+11. WHEN 项目创建成功 THEN THE Application SHALL 自动检测新创建的项目目录并打开该项目
+12. WHEN 项目创建失败（进程异常退出）THEN THE Application SHALL 在终端下方显示错误提示并提供重试选项
+13. WHEN 用户点击"打开现有项目" THEN THE Application SHALL 显示文件夹选择对话框
+14. WHEN 用户选择文件夹 THEN THE Application SHALL 验证该文件夹是否为有效的 VuePress 项目（检查 package.json 和 .vuepress 目录）
+15. WHEN 文件夹不是有效的 VuePress 项目 THEN THE Application SHALL 显示警告并询问用户是否仍要打开
+16. WHEN 项目打开成功 THEN THE Application SHALL 保存项目路径到最近打开列表
+17. THE Application SHALL 在欢迎界面显示最近打开的项目列表（最多 10 个）
+18. WHEN 用户点击最近项目 THEN THE Application SHALL 直接打开该项目
+19. THE Application SHALL 在项目列表中显示项目名称、路径和最后打开时间
 
 ### 需求 4: 文件管理功能
 

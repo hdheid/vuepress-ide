@@ -173,3 +173,147 @@ interface EnvironmentInfo {
 ## 示例
 
 完整的使用示例请参考 `src/examples/environment-usage.ts`。
+
+
+## PtyService
+
+PTY（伪终端）服务，用于项目创建向导中的交互式终端功能。通过 Rust 后端的 PTY 模块启动交互式进程，前端使用 xterm.js 渲染终端界面。
+
+### 功能
+
+- 启动 PTY 交互式进程（如 `pnpm create vuepress-theme-plume@latest`）
+- 向 PTY 进程写入用户键盘输入
+- 终止 PTY 进程
+- 调整 PTY 终端大小（同步 xterm.js 和后端）
+- 监听 PTY 输出数据事件（`pty-data`）
+- 监听 PTY 进程退出事件（`pty-exit`）
+
+### 使用方法
+
+#### 1. 启动 PTY 进程并监听输出
+
+```typescript
+import { PtyService } from '@/services/pty'
+
+// 启动交互式终端进程
+const ptyId = await PtyService.spawnPtyProcess('/path/to/target', 'pnpm')
+
+// 监听终端输出，写入 xterm.js
+const unlistenData = await PtyService.onData(ptyId, (data) => {
+  terminal.write(data) // 写入 xterm.js 终端
+})
+
+// 监听进程退出
+const unlistenExit = await PtyService.onExit(ptyId, (exitCode) => {
+  console.log('进程退出，退出码:', exitCode)
+  // exitCode === 0 表示成功
+})
+```
+
+#### 2. 转发用户输入
+
+```typescript
+// 将 xterm.js 的用户输入转发到 PTY 进程
+terminal.onData((data) => {
+  PtyService.writePtyInput(ptyId, data)
+})
+```
+
+#### 3. 同步终端大小
+
+```typescript
+// 当 xterm.js 终端大小变化时同步后端
+fitAddon.fit()
+const { cols, rows } = terminal
+await PtyService.resizePty(ptyId, cols, rows)
+```
+
+#### 4. 终止进程和清理
+
+```typescript
+// 终止 PTY 进程
+await PtyService.killPtyProcess(ptyId)
+
+// 取消事件监听
+unlistenData()
+unlistenExit()
+```
+
+### API 参考
+
+#### `spawnPtyProcess(cwd: string, packageManager: string): Promise<number>`
+
+启动 PTY 交互式进程。
+
+- **参数**:
+  - `cwd: string` - 工作目录路径（项目创建的目标父目录）
+  - `packageManager: string` - 包管理器名称（"npm" 或 "pnpm"）
+- **返回**: `Promise<number>` - PTY 进程 ID
+- **抛出**: 工作目录不存在或启动失败时抛出错误
+
+#### `writePtyInput(ptyId: number, data: string): Promise<void>`
+
+向 PTY 进程写入用户输入。
+
+- **参数**:
+  - `ptyId: number` - PTY 进程 ID
+  - `data: string` - 用户输入数据
+- **抛出**: 进程不存在或写入失败时抛出错误
+
+#### `killPtyProcess(ptyId: number): Promise<void>`
+
+终止 PTY 进程。
+
+- **参数**:
+  - `ptyId: number` - 要终止的 PTY 进程 ID
+- **抛出**: 进程不存在或终止失败时抛出错误
+
+#### `resizePty(ptyId: number, cols: number, rows: number): Promise<void>`
+
+调整 PTY 终端大小。
+
+- **参数**:
+  - `ptyId: number` - PTY 进程 ID
+  - `cols: number` - 终端列数（宽度）
+  - `rows: number` - 终端行数（高度）
+- **抛出**: 进程不存在或调整失败时抛出错误
+
+#### `onData(ptyId: number, callback: PtyDataCallback): Promise<UnlistenFn>`
+
+监听 PTY 输出数据事件。
+
+- **参数**:
+  - `ptyId: number` - 要监听的 PTY 进程 ID
+  - `callback: (data: string) => void` - 数据回调函数
+- **返回**: `Promise<UnlistenFn>` - 取消监听函数
+
+#### `onExit(ptyId: number, callback: PtyExitCallback): Promise<UnlistenFn>`
+
+监听 PTY 进程退出事件。
+
+- **参数**:
+  - `ptyId: number` - 要监听的 PTY 进程 ID
+  - `callback: (exitCode: number) => void` - 退出回调函数
+- **返回**: `Promise<UnlistenFn>` - 取消监听函数
+
+### 类型定义
+
+```typescript
+/** PTY 输出数据事件载荷 */
+interface PtyDataPayload {
+  id: number    // PTY 进程 ID
+  data: string  // 终端输出数据
+}
+
+/** PTY 进程退出事件载荷 */
+interface PtyExitPayload {
+  id: number      // PTY 进程 ID
+  exit_code: number // 进程退出码（0=成功，非0=失败）
+}
+
+/** 数据回调函数类型 */
+type PtyDataCallback = (data: string) => void
+
+/** 退出回调函数类型 */
+type PtyExitCallback = (exitCode: number) => void
+```

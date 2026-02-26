@@ -82,34 +82,88 @@
   - 确保所有测试通过，询问用户是否有问题
 
 
-- [ ] 5. 项目创建向导
-  - [ ] 5.1 实现 ProjectWizard 组件
+- [x] 5. 项目创建向导
+  - [x] 5.1 实现 ProjectWizard 组件
     - 创建多步骤向导界面
     - 实现配置表单（项目位置、名称、站点信息等）
     - 添加模板选择（快速开始/自定义配置）
     - _需求: 4.1, 4.2, 4.3_
   
-  - [ ] 5.2 实现项目创建命令
+  - [x] 5.2 实现项目创建命令
     - 实现 Rust `create_vuepress_project()` 命令
     - 根据包管理器构建创建命令
     - 监控命令输出并发送日志事件
     - _需求: 4.4, 4.5, 4.6_
   
-  - [ ] 5.3 编写项目创建属性测试
+  - [x] 5.3 编写项目创建属性测试
     - **属性 10: 项目创建命令正确性**
     - **验证需求: 4.4, 4.5**
   
-  - [ ] 5.4 实现项目创建 UI 反馈
+  - [x] 5.4 实现项目创建 UI 反馈
     - 显示实时日志输出
     - 显示创建进度指示器
     - 处理成功和失败场景
     - _需求: 4.6, 4.7, 4.8, 4.9_
   
-  - [ ] 5.5 实现打开现有项目功能
+  - [x] 5.5 实现打开现有项目功能
     - 添加文件夹选择对话框
     - 验证选择的项目
     - 处理无效项目警告
     - _需求: 4.10, 4.11, 4.12_
+
+- [ ] 5b. 项目创建向导重构（交互式终端方案）
+  - [x] 5b.1 添加 PTY 依赖
+    - Rust 端添加 `portable-pty` crate 到 Cargo.toml
+    - 前端安装 `@xterm/xterm` 和 `@xterm/addon-fit`
+    - _需求: 3.7, 3.8_
+  
+  - [x] 5b.2 实现 Rust PTY 管理模块
+    - 创建 `src-tauri/src/pty.rs` 模块
+    - 实现 `PtyManager` 结构体（管理 PTY 进程生命周期）
+    - 实现 `spawn_pty_process` 命令（在指定目录启动交互式进程）
+    - 实现 `write_pty_input` 命令（向 PTY 写入用户输入）
+    - 实现 `kill_pty_process` 命令（终止 PTY 进程）
+    - 实现 `resize_pty` 命令（调整终端大小）
+    - 通过 Tauri 事件 `pty-data` 和 `pty-exit` 向前端推送数据
+    - 在 `lib.rs` 中注册 PtyManager 为 Tauri State 并注册所有命令
+    - _需求: 3.7, 3.9_
+  
+  - [x] 5b.3 实现前端 PTY 服务层
+    - 创建 `src/services/pty.ts`，封装 PTY 相关的 IPC 调用和事件监听
+    - 封装 `spawnPtyProcess`、`writePtyInput`、`killPtyProcess`、`resizePty` 方法
+    - 封装 `pty-data` 和 `pty-exit` 事件监听/取消监听
+    - _需求: 3.7, 3.8, 3.9_
+  
+  - [x] 5b.4 重构 ProjectWizard 组件
+    - 简化为两步流程：步骤一（选择包管理器 + 目标目录）、步骤二（内嵌终端交互）
+    - 步骤一：包管理器选择（npm/pnpm 单选按钮，带安装校验）+ 目标目录选择（浏览按钮）
+    - 步骤二：集成 xterm.js 终端组件，显示交互式 CLI 界面
+    - 移除原有的多步骤配置表单（站点名称、描述、语言、TypeScript、打包工具等）
+    - 移除原有的非交互式创建逻辑和日志输出
+    - _需求: 3.2, 3.5, 3.6, 3.8, 3.9_
+  
+  - [x] 5b.5 实现 xterm.js 终端集成
+    - 在 ProjectWizard 步骤二中初始化 xterm.js Terminal 实例
+    - 集成 @xterm/addon-fit 实现终端自适应大小
+    - 监听 xterm.js 的 `onData` 事件，将用户输入通过 `writePtyInput` 发送到后端
+    - 监听 Tauri `pty-data` 事件，将后端输出写入 xterm.js
+    - 监听 Tauri `pty-exit` 事件，处理进程退出（成功/失败）
+    - 终端大小变化时调用 `resizePty` 同步后端
+    - _需求: 3.8, 3.9_
+  
+  - [x] 5b.6 实现创建成功后自动打开项目
+    - 监控 PTY 进程退出码，exit code 0 表示成功
+    - 成功后扫描目标目录下新增的子目录，识别新创建的项目
+    - 调用 `projectStore.openProject()` 自动打开新项目
+    - 失败时在终端下方显示错误提示和重试按钮
+    - _需求: 3.10, 3.11, 3.12_
+  
+  - [ ] 5b.7 清理旧的项目创建代码
+    - 移除 Rust 端 `create_vuepress_project` 命令及相关结构体（`ProjectCreationConfig`、`ProjectCreationResult`、`build_creation_args`）
+    - 移除前端 `ProjectService.createVuepressProject` 方法及相关接口
+    - 移除 `lib.rs` 中 `create_vuepress_project` 的命令注册
+    - 更新相关测试
+    - _需求: 代码清理_
 
 - [ ] 6. 文件系统模块
   - [ ] 6.1 实现 Rust 文件系统命令

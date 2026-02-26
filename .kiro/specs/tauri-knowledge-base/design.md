@@ -193,7 +193,7 @@ interface WelcomeScreenState {
 
 #### ProjectWizard 组件
 
-**功能**: 引导用户创建新的 VuePress 项目
+**功能**: 引导用户创建新的 VuePress 项目，通过内嵌交互式终端让用户直接与 CLI 交互
 
 **Props**:
 ```typescript
@@ -205,43 +205,78 @@ interface ProjectWizardProps {
 **State**:
 ```typescript
 interface ProjectWizardState {
+  /** 当前步骤：1=选择配置, 2=终端交互 */
   currentStep: number
-  config: ProjectConfig
-  isCreating: boolean
-  creationLog: string[]
+  /** 选择的包管理器 */
+  packageManager: 'npm' | 'pnpm'
+  /** 项目目标目录（父目录） */
+  targetDir: string
+  /** 包管理器校验警告信息 */
+  packageManagerWarning: string | null
+  /** PTY 进程是否正在运行 */
+  ptyRunning: boolean
+  /** PTY 进程 ID（用于后端管理） */
+  ptyId: number | null
+  /** 进程退出码 */
+  exitCode: number | null
+  /** 错误信息 */
   error: string | null
-}
-
-interface ProjectConfig {
-  parentDir: string
-  projectName: string
-  siteName: string
-  siteDescription: string
-  useMultiLanguage: boolean
-  defaultLanguage: 'zh-CN' | 'en-US'
-  useTypeScript: boolean
-  bundler: 'vite' | 'webpack'
-  deployment: 'github' | 'netlify' | 'vercel' | 'custom'
-  initGit: boolean
-  autoInstall: boolean
-  template: 'quick' | 'custom'
 }
 ```
 
 **主要方法**:
-- `nextStep()`: 进入下一步
-- `prevStep()`: 返回上一步
-- `selectTemplate(template: 'quick' | 'custom')`: 选择模板
-- `validateConfig()`: 验证配置
-- `createProject()`: 执行项目创建
-- `handleCreationOutput(line: string)`: 处理创建日志输出
+- `handlePackageManagerChange(value: 'npm' | 'pnpm')`: 切换包管理器并校验是否已安装
+- `handleBrowseDirectory()`: 打开文件夹选择对话框选择目标目录
+- `handleCreate()`: 调用后端 `spawn_pty_process` 启动交互式终端进程
+- `handlePtyData(data: string)`: 接收后端 PTY 输出并写入 xterm.js 终端
+- `handlePtyInput(data: string)`: 将用户在 xterm.js 中的键盘输入发送到后端 PTY 进程
+- `handlePtyExit(exitCode: number)`: 处理 PTY 进程退出，判断成功/失败
+- `handleOpenCreatedProject()`: 扫描目标目录下新创建的项目并自动打开
+- `handleRetry()`: 重置终端状态并允许重新创建
+- `initXterm()`: 初始化 xterm.js 终端实例和 fit addon
+- `disposeXterm()`: 销毁 xterm.js 实例和清理事件监听
 
 **步骤流程**:
-1. 模板选择（快速开始 / 自定义配置）
-2. 基本信息（项目位置、名称、站点信息）
-3. 高级选项（语言、TypeScript、打包工具、部署方式）
-4. 确认和创建（显示配置摘要，执行创建）
-5. 完成（显示结果，提供打开项目选项）
+1. 选择配置（包管理器选择 + 目标目录选择）
+2. 终端交互（内嵌 xterm.js 终端，用户直接与 CLI 交互完成项目配置）
+
+**技术实现**:
+- 前端使用 `@xterm/xterm` + `@xterm/addon-fit` 渲染终端界面
+- 后端使用 `portable-pty` crate 创建伪终端（PTY），支持完整的交互式 CLI
+- 前后端通过 Tauri 事件通信：
+  - `pty-data` 事件：后端 → 前端，传输终端输出数据
+  - `pty-exit` 事件：后端 → 前端，通知进程退出及退出码
+  - `write_pty_input` 命令：前端 → 后端，发送用户键盘输入
+  - `spawn_pty_process` 命令：前端 → 后端，启动 PTY 进程
+  - `kill_pty_process` 命令：前端 → 后端，终止 PTY 进程
+
+**UI 布局**:
+```
+┌─────────────────────────────────────────────────────┐
+│  创建新的 VuePress 项目                              │
+│                                                     │
+│  步骤 1: 选择配置                                    │
+│  ┌─────────────────────────────────────────────┐   │
+│  │ 包管理器:  (●) pnpm  (○) npm               │   │
+│  │ [✓ pnpm 已安装 v9.x.x]                     │   │
+│  │                                             │   │
+│  │ 项目目录:  [/path/to/dir        ] [浏览]    │   │
+│  └─────────────────────────────────────────────┘   │
+│                                                     │
+│  步骤 2: 终端交互（点击创建后显示）                    │
+│  ┌─────────────────────────────────────────────┐   │
+│  │ $ pnpm create vuepress-theme-plume@latest   │   │
+│  │                                             │   │
+│  │ ◆ Project name: my-blog                     │   │
+│  │ ◆ Select language: 简体中文                  │   │
+│  │ ◆ Use TypeScript? Yes                       │   │
+│  │ ...                                         │   │
+│  │ (xterm.js 终端 - 用户直接交互)               │   │
+│  └─────────────────────────────────────────────┘   │
+│                                                     │
+│  [取消]                                [创建]       │
+└─────────────────────────────────────────────────────┘
+```
 
 #### EditorPane 组件
 
@@ -603,16 +638,43 @@ struct PackageManagerInfo {
 
 #### Project 模块
 
-**功能**: 项目创建和验证
+**功能**: 项目创建（PTY 交互式终端）和验证
 
 **Rust Commands**:
 
 ```rust
+/// 启动 PTY 交互式进程
+/// 在指定目录下通过伪终端启动包管理器的 create 命令
+/// 通过 Tauri 事件将终端输出发送到前端
 #[tauri::command]
-async fn create_vuepress_project(config: ProjectConfig) -> Result<ProjectCreationResult, String> {
-    // 执行 npm create vuepress-theme-plume@latest
-    // 或 pnpm create vuepress-theme-plume@latest
-    // 传递配置参数，监控输出
+async fn spawn_pty_process(
+    app_handle: tauri::AppHandle,
+    cwd: String,
+    package_manager: String,
+) -> Result<u32, String> {
+    // 使用 portable-pty 创建伪终端
+    // 启动命令: {package_manager} create vuepress-theme-plume@latest
+    // 在后台线程中读取 PTY 输出，通过 app_handle.emit("pty-data", data) 发送到前端
+    // 监控进程退出，通过 app_handle.emit("pty-exit", exit_code) 通知前端
+    // 返回 PTY 进程 ID
+}
+
+/// 向 PTY 进程写入用户输入
+#[tauri::command]
+async fn write_pty_input(pty_id: u32, data: String) -> Result<(), String> {
+    // 将用户在 xterm.js 中的键盘输入写入 PTY 的 stdin
+}
+
+/// 终止 PTY 进程
+#[tauri::command]
+async fn kill_pty_process(pty_id: u32) -> Result<(), String> {
+    // 终止指定的 PTY 进程并清理资源
+}
+
+/// 调整 PTY 终端大小
+#[tauri::command]
+async fn resize_pty(pty_id: u32, cols: u16, rows: u16) -> Result<(), String> {
+    // 当前端 xterm.js 终端大小变化时，同步调整 PTY 大小
 }
 
 #[tauri::command]
@@ -644,6 +706,132 @@ struct RecentProject {
     last_opened: i64, // Unix timestamp
 }
 ```
+
+**PTY 管理实现**:
+```rust
+use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+use std::sync::{Arc, Mutex};
+use std::collections::HashMap;
+use tauri::Manager;
+
+/// 全局 PTY 进程管理器
+/// 使用 Tauri State 管理，存储所有活跃的 PTY 进程
+pub struct PtyManager {
+    /// PTY writer 映射表，key 为进程 ID
+    writers: Arc<Mutex<HashMap<u32, Box<dyn portable_pty::MasterPty + Send>>>>,
+    /// 下一个可用的进程 ID
+    next_id: Arc<Mutex<u32>>,
+}
+
+impl PtyManager {
+    pub fn new() -> Self {
+        Self {
+            writers: Arc::new(Mutex::new(HashMap::new())),
+            next_id: Arc::new(Mutex::new(1)),
+        }
+    }
+
+    /// 启动 PTY 进程
+    pub fn spawn(
+        &self,
+        cwd: &str,
+        package_manager: &str,
+        app_handle: tauri::AppHandle,
+    ) -> Result<u32, String> {
+        let pty_system = native_pty_system();
+
+        // 创建 PTY 对，设置初始终端大小
+        let pair = pty_system.openpty(PtySize {
+            rows: 24,
+            cols: 80,
+            pixel_width: 0,
+            pixel_height: 0,
+        }).map_err(|e| e.to_string())?;
+
+        // 构建命令
+        let mut cmd = CommandBuilder::new(package_manager);
+        cmd.args(["create", "vuepress-theme-plume@latest"]);
+        cmd.cwd(cwd);
+
+        // 在 PTY 中启动子进程
+        let mut child = pair.slave.spawn_command(cmd)
+            .map_err(|e| e.to_string())?;
+
+        // 分配进程 ID
+        let pty_id = {
+            let mut id = self.next_id.lock().unwrap();
+            let current = *id;
+            *id += 1;
+            current
+        };
+
+        // 保存 master PTY 用于后续写入
+        let master = pair.master;
+        let mut reader = master.try_clone_reader()
+            .map_err(|e| e.to_string())?;
+
+        self.writers.lock().unwrap().insert(pty_id, master);
+
+        // 后台线程：读取 PTY 输出并发送到前端
+        let app_handle_clone = app_handle.clone();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 4096];
+            loop {
+                match reader.read(&mut buf) {
+                    Ok(0) => break, // EOF
+                    Ok(n) => {
+                        let data = String::from_utf8_lossy(&buf[..n]).to_string();
+                        let _ = app_handle_clone.emit("pty-data", &data);
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        // 后台线程：监控进程退出
+        let writers = self.writers.clone();
+        std::thread::spawn(move || {
+            let exit_status = child.wait();
+            let exit_code = exit_status
+                .map(|s| s.exit_code() as i32)
+                .unwrap_or(-1);
+            let _ = app_handle.emit("pty-exit", exit_code);
+            // 清理 writer
+            writers.lock().unwrap().remove(&pty_id);
+        });
+
+        Ok(pty_id)
+    }
+
+    /// 向 PTY 写入数据
+    pub fn write(&self, pty_id: u32, data: &str) -> Result<(), String> {
+        let mut writers = self.writers.lock().unwrap();
+        if let Some(master) = writers.get_mut(&pty_id) {
+            master.write_all(data.as_bytes())
+                .map_err(|e| e.to_string())
+        } else {
+            Err("PTY 进程不存在".to_string())
+        }
+    }
+
+    /// 调整 PTY 大小
+    pub fn resize(&self, pty_id: u32, cols: u16, rows: u16) -> Result<(), String> {
+        let writers = self.writers.lock().unwrap();
+        if let Some(master) = writers.get(&pty_id) {
+            master.resize(PtySize {
+                rows, cols,
+                pixel_width: 0, pixel_height: 0,
+            }).map_err(|e| e.to_string())
+        } else {
+            Err("PTY 进程不存在".to_string())
+        }
+    }
+}
+```
+
+**依赖**:
+- Rust: `portable-pty` crate（跨平台 PTY 支持）
+- 前端: `@xterm/xterm` + `@xterm/addon-fit`（终端渲染）
 
 
 #### FileSystem 模块
@@ -1047,18 +1235,10 @@ interface Project {
 }
 
 interface ProjectConfig {
-  parentDir: string
-  projectName: string
-  siteName: string
-  siteDescription: string
-  useMultiLanguage: boolean
-  defaultLanguage: 'zh-CN' | 'en-US'
-  useTypeScript: boolean
-  bundler: 'vite' | 'webpack'
-  deployment: 'github' | 'netlify' | 'vercel' | 'custom'
-  initGit: boolean
-  autoInstall: boolean
-  template: 'quick' | 'custom'
+  /** 选择的包管理器 */
+  packageManager: 'npm' | 'pnpm'
+  /** 项目目标目录（父目录） */
+  targetDir: string
 }
 ```
 

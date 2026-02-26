@@ -19,9 +19,10 @@
         <span>Node.js {{ environmentStore.nodeVersion }}</span>
       </div>
 
-      <!-- 包管理器信息 -->
+      <!-- 包管理器信息：显示所有已安装的包管理器 -->
       <div
-        v-if="environmentStore.packageManager && environmentStore.packageManagerVersion"
+        v-for="mgr in environmentStore.installedManagers"
+        :key="mgr.name"
         class="status-item"
       >
         <n-icon
@@ -29,9 +30,7 @@
           :size="16"
           style="vertical-align: middle; margin-right: 4px"
         />
-        <span
-          >{{ environmentStore.packageManager }} {{ environmentStore.packageManagerVersion }}</span
-        >
+        <span>{{ mgr.name }} {{ mgr.version }}</span>
       </div>
 
       <!-- 加载状态 -->

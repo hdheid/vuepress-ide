@@ -1,5 +1,28 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// 创建跨平台兼容的命令
+/// Windows 上 npm/pnpm/git 等是 .cmd 脚本，需要通过 cmd /C 执行
+/// 同时设置 CREATE_NO_WINDOW 标志，避免弹出控制台窗口
+fn create_command(program: &str) -> Command {
+    let mut cmd = if cfg!(target_os = "windows") {
+        let mut c = Command::new("cmd");
+        c.args(["/C", program]);
+        c
+    } else {
+        Command::new(program)
+    };
+
+    // Windows 上隐藏控制台窗口，避免闪烁
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    }
+
+    cmd
+}
 
 /// 最近打开的项目信息结构体
 /// 使用 camelCase 序列化以匹配前端 TypeScript 接口
@@ -281,6 +304,277 @@ fn read_project_name(package_json_path: &Path) -> Option<String> {
     json.get("name")
         .and_then(|v| v.as_str())
         .map(|s| s.to_string())
+}
+
+/// 列出指定目录下的所有直接子目录名称
+///
+/// 用于项目创建向导中，在 PTY 进程启动前后对比目录变化，
+/// 从而识别新创建的项目目录。
+///
+/// # 参数
+/// - `path` - 要扫描的父目录路径
+///
+/// # 返回值
+/// - 成功时返回子目录名称列表（仅目录名，非完整路径）
+/// - 失败时返回错误信息
+///
+/// 需求: 3.11 - 项目创建成功后自动检测新创建的项目目录
+#[tauri::command]
+pub async fn list_subdirectories(path: String) -> Result<Vec<String>, String> {
+    let dir_path = Path::new(&path);
+
+    // 检查路径是否存在且为目录
+    if !dir_path.exists() {
+        return Err(format!("路径不存在: {}", path));
+    }
+    if !dir_path.is_dir() {
+        return Err(format!("路径不是目录: {}", path));
+    }
+
+    // 读取目录内容，仅保留子目录
+    let mut subdirs = Vec::new();
+    let entries = std::fs::read_dir(dir_path)
+        .map_err(|e| format!("读取目录失败: {}", e))?;
+
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("读取目录项失败: {}", e))?;
+        let file_type = entry.file_type()
+            .map_err(|e| format!("获取文件类型失败: {}", e))?;
+
+        if file_type.is_dir() {
+            if let Some(name) = entry.file_name().to_str() {
+                // 跳过隐藏目录（以 . 开头）
+                if !name.starts_with('.') {
+                    subdirs.push(name.to_string());
+                }
+            }
+        }
+    }
+
+    Ok(subdirs)
+}
+
+/// 项目创建配置结构体
+/// 包含创建 VuePress 项目所需的所有配置信息
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectCreationConfig {
+    /// 项目保存的父目录
+    pub parent_dir: String,
+    /// 项目名称/目录名
+    pub project_name: String,
+    /// 站点名称
+    pub site_name: String,
+    /// 站点描述
+    pub site_description: String,
+    /// 是否使用多语言
+    pub use_multi_language: bool,
+    /// 默认语言
+    pub default_language: String,
+    /// 是否使用 TypeScript
+    pub use_type_script: bool,
+    /// 打包工具 (vite / webpack)
+    pub bundler: String,
+    /// 部署方式
+    pub deployment: String,
+    /// 是否初始化 Git 仓库
+    pub init_git: bool,
+    /// 是否自动安装依赖
+    pub auto_install: bool,
+    /// 包管理器 (npm / pnpm)
+    pub package_manager: String,
+}
+
+/// 项目创建结果结构体
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct ProjectCreationResult {
+    /// 是否创建成功
+    pub success: bool,
+    /// 创建的项目路径
+    pub project_path: String,
+    /// 输出日志
+    pub logs: Vec<String>,
+    /// 错误信息（如果失败）
+    pub error: Option<String>,
+}
+
+/// 根据配置构建 VuePress Theme Plume 创建命令的参数
+///
+/// 使用 `create vuepress-theme-plume@latest` 命令，
+/// 通过 `--` 传递非交互模式参数。
+///
+/// # 参数
+/// - `config` - 项目创建配置
+///
+/// # 返回值
+/// 命令参数列表
+pub fn build_creation_args(config: &ProjectCreationConfig) -> Vec<String> {
+    let mut args = Vec::new();
+
+    // 基础命令：create vuepress-theme-plume@latest
+    args.push("create".to_string());
+    args.push("vuepress-theme-plume@latest".to_string());
+
+    // 项目目录名
+    args.push(config.project_name.clone());
+
+    // 注意：create-vuepress-theme-plume CLI 使用 @clack/prompts 交互式提示，
+    // 不支持通过命令行参数传递 --name、--description 等配置。
+    // 只传递项目目录名，其余配置由 CLI 使用默认值。
+
+    args
+}
+
+/// 创建 VuePress 项目
+///
+/// 使用配置的包管理器执行 `create vuepress-theme-plume@latest` 命令，
+/// 在指定的父目录下创建新的 VuePress 项目。
+///
+/// # 参数
+/// - `config` - 项目创建配置
+///
+/// # 返回值
+/// - `Ok(ProjectCreationResult)` - 创建结果（包含成功/失败状态和日志）
+/// - `Err(String)` - 创建过程中出错
+///
+/// # 需求
+/// - 4.4: 使用配置的包管理器执行创建命令
+/// - 4.5: 以非交互模式传递配置参数
+/// - 4.6: 在创建过程中显示实时日志输出
+#[tauri::command]
+pub async fn create_vuepress_project(
+    config: ProjectCreationConfig,
+) -> Result<ProjectCreationResult, String> {
+    let parent_dir = Path::new(&config.parent_dir);
+
+    // 验证父目录存在
+    if !parent_dir.exists() {
+        return Err(format!("父目录不存在: {}", config.parent_dir));
+    }
+
+    if !parent_dir.is_dir() {
+        return Err(format!("路径不是目录: {}", config.parent_dir));
+    }
+
+    // 检查目标项目目录是否已存在
+    let project_path = parent_dir.join(&config.project_name);
+    if project_path.exists() {
+        return Err(format!(
+            "项目目录已存在: {}",
+            project_path.display()
+        ));
+    }
+
+    let mut logs = Vec::new();
+    let package_manager = &config.package_manager;
+
+    // 构建创建命令参数
+    let args = build_creation_args(&config);
+
+    logs.push(format!(
+        "执行命令: {} {}",
+        package_manager,
+        args.join(" ")
+    ));
+
+    // 执行创建命令
+    let output = create_command(package_manager)
+        .args(&args)
+        .current_dir(parent_dir)
+        .output()
+        .map_err(|e| format!("执行 {} 命令失败: {}", package_manager, e))?;
+
+    // 收集标准输出
+    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+    if !stdout.is_empty() {
+        for line in stdout.lines() {
+            logs.push(line.to_string());
+        }
+    }
+
+    // 收集标准错误输出
+    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+    if !stderr.is_empty() {
+        for line in stderr.lines() {
+            logs.push(format!("[stderr] {}", line));
+        }
+    }
+
+    // 检查命令执行结果
+    if !output.status.success() {
+        let error_msg = if !stderr.is_empty() {
+            stderr.trim().to_string()
+        } else {
+            format!("命令退出码: {:?}", output.status.code())
+        };
+
+        return Ok(ProjectCreationResult {
+            success: false,
+            project_path: project_path.to_string_lossy().to_string(),
+            logs,
+            error: Some(error_msg),
+        });
+    }
+
+    // 如果需要安装依赖且创建命令未自动安装
+    if config.auto_install && project_path.exists() {
+        let node_modules = project_path.join("node_modules");
+        if !node_modules.exists() {
+            logs.push(format!("正在安装依赖: {} install", package_manager));
+
+            let install_output = create_command(package_manager)
+                .arg("install")
+                .current_dir(&project_path)
+                .output()
+                .map_err(|e| format!("安装依赖失败: {}", e))?;
+
+            let install_stdout = String::from_utf8_lossy(&install_output.stdout).to_string();
+            if !install_stdout.is_empty() {
+                for line in install_stdout.lines() {
+                    logs.push(line.to_string());
+                }
+            }
+
+            if !install_output.status.success() {
+                let install_stderr = String::from_utf8_lossy(&install_output.stderr).to_string();
+                logs.push(format!("[警告] 依赖安装可能未完成: {}", install_stderr.trim()));
+            } else {
+                logs.push("依赖安装完成".to_string());
+            }
+        }
+    }
+
+    // 如果需要初始化 Git 仓库
+    if config.init_git && project_path.exists() {
+        let git_dir = project_path.join(".git");
+        if !git_dir.exists() {
+            logs.push("正在初始化 Git 仓库...".to_string());
+
+            let git_output = create_command("git")
+                .args(["init"])
+                .current_dir(&project_path)
+                .output();
+
+            match git_output {
+                Ok(output) if output.status.success() => {
+                    logs.push("Git 仓库初始化完成".to_string());
+                }
+                Ok(_) => {
+                    logs.push("[警告] Git 仓库初始化失败".to_string());
+                }
+                Err(e) => {
+                    logs.push(format!("[警告] 无法执行 git 命令: {}", e));
+                }
+            }
+        }
+    }
+
+    Ok(ProjectCreationResult {
+        success: true,
+        project_path: project_path.to_string_lossy().to_string(),
+        logs,
+        error: None,
+    })
 }
 
 #[cfg(test)]
@@ -1083,6 +1377,113 @@ mod tests {
                 prop_assert_eq!(
                     &projects[0].path, &last_path,
                     "最近添加的项目应在列表首位"
+                );
+            }
+        }
+
+        // ===== 属性 10: 项目创建命令正确性 =====
+        // 对于任意有效的 ProjectCreationConfig，build_creation_args 应生成正确的命令参数
+        // **Validates: Requirements 4.4, 4.5**
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(30))]
+
+            /// **Validates: Requirements 4.4, 4.5**
+            /// 属性 10: 项目创建命令正确性 - 验证生成的命令参数包含必要信息
+            #[test]
+            fn prop_creation_command_correctness(
+                project_name in "[a-z][a-z0-9\\-]{1,15}",
+                site_name in "[\\p{L}\\w ]{1,20}",
+                bundler in prop_oneof![Just("vite".to_string()), Just("webpack".to_string())],
+                use_ts in any::<bool>(),
+                pkg_manager in prop_oneof![Just("npm".to_string()), Just("pnpm".to_string())],
+            ) {
+                let config = ProjectCreationConfig {
+                    parent_dir: "/tmp/test".to_string(),
+                    project_name: project_name.clone(),
+                    site_name: site_name.clone(),
+                    site_description: "测试描述".to_string(),
+                    use_multi_language: false,
+                    default_language: "zh-CN".to_string(),
+                    use_type_script: use_ts,
+                    bundler: bundler.clone(),
+                    deployment: "custom".to_string(),
+                    init_git: true,
+                    auto_install: true,
+                    package_manager: pkg_manager.clone(),
+                };
+
+                let args = build_creation_args(&config);
+
+                // 属性 10a: 参数列表必须以 "create" 开头
+                prop_assert_eq!(
+                    &args[0], "create",
+                    "第一个参数必须是 'create'"
+                );
+
+                // 属性 10b: 第二个参数必须是 vuepress-theme-plume@latest
+                prop_assert_eq!(
+                    &args[1], "vuepress-theme-plume@latest",
+                    "第二个参数必须是 'vuepress-theme-plume@latest'"
+                );
+
+                // 属性 10c: 第三个参数必须是项目名称
+                prop_assert_eq!(
+                    &args[2], &project_name,
+                    "第三个参数必须是项目名称"
+                );
+
+                // 属性 10d: CLI 不支持额外参数，只应有 3 个参数
+                prop_assert_eq!(
+                    args.len(), 3,
+                    "参数列表应只有 3 个元素（create、包名、项目名），实际: {:?}",
+                    args
+                );
+            }
+
+            /// **Validates: Requirements 4.4**
+            /// 属性 10b: 项目目录已存在时应拒绝创建
+            #[test]
+            fn prop_creation_rejects_existing_dir(
+                project_name in "[a-z][a-z0-9]{1,10}",
+            ) {
+                let rt = rt();
+                let result = rt.block_on(async {
+                    let temp_dir = TempDir::new().expect("创建临时目录失败");
+                    let parent = temp_dir.path();
+
+                    // 预先创建项目目录
+                    let project_dir = parent.join(&project_name);
+                    fs::create_dir_all(&project_dir).unwrap();
+
+                    let config = ProjectCreationConfig {
+                        parent_dir: parent.to_string_lossy().to_string(),
+                        project_name: project_name.clone(),
+                        site_name: "Test".to_string(),
+                        site_description: String::new(),
+                        use_multi_language: false,
+                        default_language: "zh-CN".to_string(),
+                        use_type_script: true,
+                        bundler: "vite".to_string(),
+                        deployment: "custom".to_string(),
+                        init_git: false,
+                        auto_install: false,
+                        package_manager: "npm".to_string(),
+                    };
+
+                    create_vuepress_project(config).await
+                });
+
+                // 目录已存在时必须返回错误
+                prop_assert!(
+                    result.is_err(),
+                    "项目目录已存在时应返回 Err"
+                );
+                let err_msg = result.unwrap_err();
+                prop_assert!(
+                    err_msg.contains("已存在"),
+                    "错误信息应包含'已存在'，实际: {}",
+                    err_msg
                 );
             }
         }

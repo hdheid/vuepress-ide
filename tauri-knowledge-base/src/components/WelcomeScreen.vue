@@ -430,7 +430,7 @@
   .welcome-screen {
     display: flex;
     justify-content: center;
-    align-items: center;
+    align-items: flex-start;
     width: 100%;
     height: 100%;
     padding: 2rem;
@@ -444,6 +444,7 @@
     display: flex;
     flex-direction: column;
     gap: 24px;
+    margin: auto 0;
   }
 
   /* 标题区域 */
