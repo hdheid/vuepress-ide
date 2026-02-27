@@ -12,3 +12,4 @@ export {
 export { useEnvironmentStore, type PackageManagerInfo } from './environment.ts'
 export { useFileSystemStore, type TreeNode, type FileChangeEvent } from './filesystem.ts'
 export { useGitStore, type GitStatus, type CommitResult } from './git.ts'
+export { usePreviewStore, type ServerLogEntry } from './preview.ts'

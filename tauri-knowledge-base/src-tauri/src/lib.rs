@@ -1,5 +1,7 @@
 // 环境检测模块
 mod environment;
+// VuePress 开发服务器管理模块
+mod devserver;
 // 文件系统操作模块
 mod filesystem;
 // Git 版本控制模块
@@ -9,6 +11,7 @@ mod project;
 // PTY（伪终端）管理模块
 mod pty;
 
+use devserver::{start_dev_server, stop_dev_server, get_server_status, find_available_port, DevServerManager};
 use environment::{check_nodejs, get_nodejs_version, check_package_manager};
 use filesystem::{
     read_file, write_file, get_directory_tree,
@@ -35,6 +38,8 @@ pub fn run() {
         .manage(PtyManager::new())
         // 注册 FileWatcherManager 为全局状态，所有文件监控命令共享此实例
         .manage(FileWatcherManager::new())
+        // 注册 DevServerManager 为全局状态，管理 VuePress 开发服务器生命周期
+        .manage(DevServerManager::new())
         .invoke_handler(tauri::generate_handler![
             greet,
             check_nodejs,
@@ -66,7 +71,12 @@ pub fn run() {
             git_commit,
             git_push,
             git_init,
-            git_check_remote
+            git_check_remote,
+            // VuePress 开发服务器管理命令
+            start_dev_server,
+            stop_dev_server,
+            get_server_status,
+            find_available_port
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
