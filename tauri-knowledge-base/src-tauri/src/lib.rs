@@ -14,6 +14,8 @@ mod pty;
 mod layout;
 // 工具栏和状态栏模型模块（仅用于属性测试）
 mod toolbar;
+// 主题切换模型模块（仅用于属性测试）
+mod theme;
 
 use devserver::{start_dev_server, stop_dev_server, get_server_status, find_available_port, DevServerManager};
 use environment::{check_nodejs, get_nodejs_version, check_package_manager};

@@ -136,7 +136,7 @@ const handleMouseUp = () => {
 /* 拖动手柄 */
 .split-divider__handle {
   border-radius: 2px;
-  background-color: #c0c4cc;
+  background-color: var(--divider-handle);
   transition: background-color 0.15s ease;
 }
 
@@ -156,22 +156,5 @@ const handleMouseUp = () => {
 .split-divider:hover .split-divider__handle,
 .split-divider--dragging .split-divider__handle {
   background-color: #409eff;
-}
-
-/* 暗色模式 */
-@media (prefers-color-scheme: dark) {
-  .split-divider__handle {
-    background-color: #555;
-  }
-
-  .split-divider:hover,
-  .split-divider--dragging {
-    background-color: rgba(64, 158, 255, 0.4);
-  }
-
-  .split-divider:hover .split-divider__handle,
-  .split-divider--dragging .split-divider__handle {
-    background-color: #409eff;
-  }
 }
 </style>

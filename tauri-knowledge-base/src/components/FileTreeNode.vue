@@ -265,15 +265,15 @@
   }
 
   .tree-node:hover {
-    background-color: var(--hover-color, rgba(0, 0, 0, 0.04));
+    background-color: var(--hover-bg);
   }
 
   .tree-node--selected {
-    background-color: var(--selected-color, rgba(24, 160, 88, 0.08));
+    background-color: var(--selected-bg);
   }
 
   .tree-node--selected:hover {
-    background-color: var(--selected-hover-color, rgba(24, 160, 88, 0.12));
+    background-color: var(--selected-hover-bg);
   }
 
   /* 展开/折叠箭头 */
@@ -291,7 +291,7 @@
 
   .tree-node-arrow:hover {
     opacity: 0.8;
-    background-color: rgba(0, 0, 0, 0.06);
+    background-color: var(--hover-bg);
   }
 
   .tree-node-arrow--expanded {
@@ -383,24 +383,5 @@
 
   .tree-node-label--git-conflict {
     color: #e55050;
-  }
-
-  /* 深色模式适配 */
-  @media (prefers-color-scheme: dark) {
-    .tree-node:hover {
-      background-color: rgba(255, 255, 255, 0.06);
-    }
-
-    .tree-node--selected {
-      background-color: rgba(24, 160, 88, 0.12);
-    }
-
-    .tree-node--selected:hover {
-      background-color: rgba(24, 160, 88, 0.18);
-    }
-
-    .tree-node-arrow:hover {
-      background-color: rgba(255, 255, 255, 0.08);
-    }
   }
 </style>

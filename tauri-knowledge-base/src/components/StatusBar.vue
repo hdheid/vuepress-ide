@@ -207,10 +207,10 @@
     align-items: center;
     height: 24px;
     padding: 0 12px;
-    background-color: var(--n-color);
-    border-top: 1px solid var(--n-border-color);
+    background-color: var(--panel-bg);
+    border-top: 1px solid var(--border-color);
     font-size: 12px;
-    color: var(--n-text-color);
+    color: var(--text-primary);
     user-select: none;
   }
 
@@ -231,7 +231,7 @@
   }
 
   .status-item:hover {
-    background-color: var(--n-color-hover);
+    background-color: var(--hover-bg);
   }
 
   /* 未保存指示圆点 */
@@ -253,7 +253,7 @@
     height: 8px;
     border-radius: 50%;
     margin-right: 6px;
-    background-color: #999;
+    background-color: var(--text-muted);
   }
 
   /* 服务器运行中 - 绿色 */
@@ -278,7 +278,7 @@
   /* 服务器已停止 - 灰色 */
   .server-stopped .status-dot,
   .status-dot.server-stopped {
-    background-color: #999;
+    background-color: var(--text-muted);
   }
 
   /* 脉冲动画（启动中） */
@@ -289,15 +289,6 @@
     }
     50% {
       opacity: 0.4;
-    }
-  }
-
-  /* 深色模式适配 */
-  @media (prefers-color-scheme: dark) {
-    .status-bar {
-      background-color: #1a1a1a;
-      border-top-color: #333;
-      color: #e0e0e0;
     }
   }
 </style>

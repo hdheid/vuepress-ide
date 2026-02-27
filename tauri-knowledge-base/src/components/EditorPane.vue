@@ -12,9 +12,12 @@
   import { ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
   import { monaco } from '../monaco-env'
   import { useEditorStore } from '../stores/editor'
+  import { useThemeStore } from '../stores/theme'
 
   // 编辑器 store
   const editorStore = useEditorStore()
+  // 主题 store - 需求 8.5: 主题切换时同步编辑器主题
+  const themeStore = useThemeStore()
 
   // DOM 容器引用
   const editorContainer = ref<HTMLDivElement | null>(null)
@@ -26,10 +29,11 @@
   let isSettingContent = false
 
   /**
-   * 检测系统是否为暗色主题
+   * 根据主题 store 的 resolvedTheme 获取 Monaco 编辑器主题名称
+   * 需求 8.5: 切换主题时立即应用到所有界面元素（包括编辑器）
    */
-  const isDarkTheme = (): boolean => {
-    return window.matchMedia('(prefers-color-scheme: dark)').matches
+  const getMonacoTheme = (): string => {
+    return themeStore.isDark ? 'vs-dark' : 'vs'
   }
 
   /**
@@ -341,7 +345,7 @@
     editorInstance = monaco.editor.create(editorContainer.value, {
       value: editorStore.content,
       language: 'markdown',
-      theme: isDarkTheme() ? 'vs-dark' : 'vs',
+      theme: getMonacoTheme(),
       fontSize: 14,
       lineNumbers: 'on',
       minimap: { enabled: true },
@@ -416,26 +420,28 @@
   )
 
   /**
-   * 监听系统主题变化，自动切换编辑器主题
+   * 监听主题 store 变化，自动切换编辑器主题
+   * 需求 8.5: 切换主题时立即应用到所有界面元素
+   *
+   * 使用 themeStore.resolvedTheme 而非系统 media query，
+   * 这样无论用户选择 light/dark/auto 模式，编辑器都能正确同步
    */
-  const handleThemeChange = (e: MediaQueryListEvent) => {
-    monaco.editor.setTheme(e.matches ? 'vs-dark' : 'vs')
-  }
+  watch(
+    () => themeStore.resolvedTheme,
+    (newTheme) => {
+      const monacoTheme = newTheme === 'dark' ? 'vs-dark' : 'vs'
+      monaco.editor.setTheme(monacoTheme)
+    }
+  )
 
   // 组件挂载时初始化编辑器
   onMounted(async () => {
     await nextTick()
     initEditor()
-
-    // 监听系统主题变化
-    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', handleThemeChange)
   })
 
   // 组件卸载前销毁编辑器
   onBeforeUnmount(() => {
-    window
-      .matchMedia('(prefers-color-scheme: dark)')
-      .removeEventListener('change', handleThemeChange)
     editorInstance?.dispose()
     editorInstance = null
   })
@@ -558,8 +564,8 @@
     align-items: center;
     height: 32px;
     padding: 0 8px;
-    background-color: #f3f3f3;
-    border-bottom: 1px solid #e0e0e0;
+    background-color: var(--panel-bg);
+    border-bottom: 1px solid var(--border-color);
     font-size: 13px;
     user-select: none;
   }
@@ -570,7 +576,7 @@
     gap: 4px;
     padding: 4px 8px;
     border-radius: 4px;
-    color: #333;
+    color: var(--text-primary);
   }
 
   /* 未保存状态的标签样式 */
@@ -600,7 +606,7 @@
     border: none;
     border-radius: 4px;
     background: transparent;
-    color: #616161;
+    color: var(--btn-text);
     cursor: pointer;
     transition:
       background-color 0.15s,
@@ -609,8 +615,8 @@
   }
 
   .tab-action-btn:hover:not(:disabled) {
-    background-color: rgba(0, 0, 0, 0.08);
-    color: #333;
+    background-color: var(--btn-hover-bg);
+    color: var(--btn-hover-text);
   }
 
   .tab-action-btn:disabled {
@@ -621,30 +627,5 @@
   .editor-container {
     flex: 1;
     min-height: 0;
-  }
-
-  /* 深色模式适配 */
-  @media (prefers-color-scheme: dark) {
-    .editor-tab-bar {
-      background-color: #252526;
-      border-bottom-color: #3c3c3c;
-    }
-
-    .editor-tab {
-      color: #ccc;
-    }
-
-    .dirty-indicator {
-      color: #e8a300;
-    }
-
-    .tab-action-btn {
-      color: #aaa;
-    }
-
-    .tab-action-btn:hover:not(:disabled) {
-      background-color: rgba(255, 255, 255, 0.1);
-      color: #e0e0e0;
-    }
   }
 </style>

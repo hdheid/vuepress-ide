@@ -589,7 +589,7 @@
     align-items: center;
     justify-content: space-between;
     padding: 8px 12px;
-    border-bottom: 1px solid var(--border-color, #e8e8e8);
+    border-bottom: 1px solid var(--border-color-light);
     flex-shrink: 0;
   }
 
@@ -598,7 +598,7 @@
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.5px;
-    color: var(--text-color-3, #999);
+    color: var(--text-muted);
   }
 
   /* 加载/错误/空状态 */
@@ -632,12 +632,12 @@
   }
 
   .file-tree-content::-webkit-scrollbar-thumb {
-    background-color: rgba(0, 0, 0, 0.15);
+    background-color: var(--scrollbar-thumb);
     border-radius: 3px;
   }
 
   .file-tree-content::-webkit-scrollbar-thumb:hover {
-    background-color: rgba(0, 0, 0, 0.25);
+    background-color: var(--scrollbar-thumb-hover);
   }
 
   /* ============================================================
@@ -659,10 +659,10 @@
     position: fixed;
     z-index: 1000;
     min-width: 160px;
-    background: var(--card-color, #fff);
-    border: 1px solid var(--border-color, #e0e0e0);
+    background: var(--menu-bg);
+    border: 1px solid var(--border-color);
     border-radius: 6px;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+    box-shadow: var(--menu-shadow);
     padding: 4px 0;
     font-size: 13px;
   }
@@ -675,11 +675,11 @@
     padding: 6px 12px;
     cursor: pointer;
     transition: background-color 0.15s;
-    color: var(--text-color, #333);
+    color: var(--text-primary);
   }
 
   .context-menu-item:hover {
-    background-color: var(--hover-color, #f5f5f5);
+    background-color: var(--hover-bg);
   }
 
   /* 危险操作（删除）样式 */
@@ -688,50 +688,13 @@
   }
 
   .context-menu-item--danger:hover {
-    background-color: #fff0f0;
+    background-color: var(--menu-danger-hover-bg);
   }
 
   /* 菜单分隔线 */
   .context-menu-divider {
     height: 1px;
-    background-color: var(--border-color, #e8e8e8);
+    background-color: var(--border-color-light);
     margin: 4px 0;
-  }
-
-  /* 深色模式适配 */
-  @media (prefers-color-scheme: dark) {
-    .file-tree-header {
-      border-bottom-color: #404040;
-    }
-
-    .context-menu {
-      background: #2a2a2a;
-      border-color: #404040;
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
-    }
-
-    .context-menu-item {
-      color: #e0e0e0;
-    }
-
-    .context-menu-item:hover {
-      background-color: #363636;
-    }
-
-    .context-menu-item--danger:hover {
-      background-color: #3a2020;
-    }
-
-    .context-menu-divider {
-      background-color: #404040;
-    }
-
-    .file-tree-content::-webkit-scrollbar-thumb {
-      background-color: rgba(255, 255, 255, 0.15);
-    }
-
-    .file-tree-content::-webkit-scrollbar-thumb:hover {
-      background-color: rgba(255, 255, 255, 0.25);
-    }
   }
 </style>

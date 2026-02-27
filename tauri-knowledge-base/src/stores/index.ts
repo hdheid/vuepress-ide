@@ -21,3 +21,4 @@ export {
   MAX_FILE_TREE_WIDTH,
   DEFAULT_FILE_TREE_WIDTH,
 } from './layout.ts'
+export { useThemeStore, type ThemeMode } from './theme.ts'

@@ -477,7 +477,7 @@
   /* 副标题 */
   .app-subtitle {
     font-size: 0.9rem;
-    color: #999;
+    color: var(--text-muted);
     margin: 0;
   }
 
@@ -497,7 +497,7 @@
   /* 分隔线文字 */
   .divider-text {
     font-size: 0.85rem;
-    color: #999;
+    color: var(--text-muted);
   }
 
   /* 快速入门区域 */
@@ -523,16 +523,5 @@
   .doc-links {
     text-align: center;
     margin-top: 12px;
-  }
-
-  /* 深色模式适配 */
-  @media (prefers-color-scheme: dark) {
-    .app-subtitle {
-      color: #aaa;
-    }
-
-    .divider-text {
-      color: #aaa;
-    }
   }
 </style>

@@ -1,12 +1,13 @@
 <script setup lang="ts">
-  import { ref, onMounted } from 'vue'
-  import { NMessageProvider, NDialogProvider } from 'naive-ui'
+  import { ref, computed, onMounted } from 'vue'
+  import { NMessageProvider, NDialogProvider, NConfigProvider, darkTheme, type GlobalTheme } from 'naive-ui'
   import { useEnvironmentStore } from './stores/environment'
   import { useProjectStore } from './stores/project'
   import { useEditorStore } from './stores/editor'
   import { useFileSystemStore } from './stores/filesystem'
   import { usePreviewStore } from './stores/preview'
   import { useLayoutStore } from './stores/layout'
+  import { useThemeStore } from './stores/theme'
   import { extractPermalink } from './utils/frontmatter'
   import NodejsNotInstalledDialog from './components/NodejsNotInstalledDialog.vue'
   import WelcomeScreen from './components/WelcomeScreen.vue'
@@ -35,6 +36,18 @@
 
   // 使用布局 store
   const layoutStore = useLayoutStore()
+
+  // 使用主题 store
+  const themeStore = useThemeStore()
+
+  /**
+   * 计算 Naive UI 的主题对象
+   * 需求 8.4: 支持浅色和深色主题模式
+   * 需求 8.5: 切换主题时立即应用到所有界面元素（包括 Naive UI 组件）
+   */
+  const naiveTheme = computed<GlobalTheme | null>(() => {
+    return themeStore.isDark ? darkTheme : null
+  })
 
   // 对话框显示状态
   const showNodejsDialog = ref(false)
@@ -119,17 +132,19 @@
     )
   }
 
-  // 组件挂载时检查环境并初始化布局
+  // 组件挂载时检查环境并初始化布局和主题
   onMounted(() => {
     checkEnvironment()
     layoutStore.initLayout()
+    themeStore.initTheme()
   })
 </script>
 
 <template>
+  <n-config-provider :theme="naiveTheme">
   <n-dialog-provider>
     <n-message-provider>
-      <div class="app-container">
+      <div class="app-container" :class="{ 'theme-dark': themeStore.isDark }">
         <!-- Node.js 未安装提示对话框 -->
         <NodejsNotInstalledDialog
           :visible="showNodejsDialog"
@@ -207,6 +222,7 @@
       </div>
     </n-message-provider>
   </n-dialog-provider>
+  </n-config-provider>
 </template>
 
 <style scoped>
@@ -271,20 +287,110 @@
 </style>
 
 <style>
-  :root {
+  /* ============================================================
+   * 全局 CSS 变量 - 主题系统
+   * 需求 8.4: 支持浅色和深色主题模式
+   * 需求 8.5: 切换主题时立即应用到所有界面元素
+   * ============================================================ */
+
+  /* 浅色主题（默认） */
+  :root,
+  :root[data-theme='light'] {
+    /* 基础颜色 */
+    --app-bg: #f6f6f6;
+    --app-text: #0f0f0f;
+
+    /* 面板/卡片背景 */
+    --panel-bg: #f3f3f3;
+    --panel-bg-elevated: #ffffff;
+
+    /* 边框 */
+    --border-color: #e0e0e0;
+    --border-color-light: #e8e8e8;
+
+    /* 文本层级 */
+    --text-primary: #333333;
+    --text-secondary: #616161;
+    --text-muted: #999999;
+
+    /* 交互状态 */
+    --hover-bg: rgba(0, 0, 0, 0.04);
+    --hover-bg-strong: rgba(0, 0, 0, 0.08);
+    --selected-bg: rgba(24, 160, 88, 0.08);
+    --selected-hover-bg: rgba(24, 160, 88, 0.12);
+
+    /* 按钮 */
+    --btn-text: #616161;
+    --btn-hover-bg: rgba(0, 0, 0, 0.08);
+    --btn-hover-text: #333333;
+
+    /* 右键菜单 */
+    --menu-bg: #ffffff;
+    --menu-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+    --menu-danger-hover-bg: #fff0f0;
+
+    /* 滚动条 */
+    --scrollbar-thumb: rgba(0, 0, 0, 0.15);
+    --scrollbar-thumb-hover: rgba(0, 0, 0, 0.25);
+
+    /* 分隔条 */
+    --divider-handle: #c0c4cc;
+
+    /* iframe / 预览 */
+    --iframe-bg: #ffffff;
+    --iframe-overlay-bg: rgba(255, 255, 255, 0.9);
+
     font-family: Inter, Avenir, Helvetica, Arial, sans-serif;
     font-size: 16px;
     line-height: 24px;
     font-weight: 400;
-
-    color: #0f0f0f;
-    background-color: #f6f6f6;
-
+    color: var(--app-text);
+    background-color: var(--app-bg);
     font-synthesis: none;
     text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     -webkit-text-size-adjust: 100%;
+  }
+
+  /* 深色主题 */
+  :root[data-theme='dark'] {
+    --app-bg: #1e1e1e;
+    --app-text: #e0e0e0;
+
+    --panel-bg: #252526;
+    --panel-bg-elevated: #2a2a2a;
+
+    --border-color: #3c3c3c;
+    --border-color-light: #404040;
+
+    --text-primary: #cccccc;
+    --text-secondary: #aaaaaa;
+    --text-muted: #666666;
+
+    --hover-bg: rgba(255, 255, 255, 0.06);
+    --hover-bg-strong: rgba(255, 255, 255, 0.1);
+    --selected-bg: rgba(24, 160, 88, 0.12);
+    --selected-hover-bg: rgba(24, 160, 88, 0.18);
+
+    --btn-text: #aaaaaa;
+    --btn-hover-bg: rgba(255, 255, 255, 0.1);
+    --btn-hover-text: #e0e0e0;
+
+    --menu-bg: #2a2a2a;
+    --menu-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+    --menu-danger-hover-bg: #3a2020;
+
+    --scrollbar-thumb: rgba(255, 255, 255, 0.15);
+    --scrollbar-thumb-hover: rgba(255, 255, 255, 0.25);
+
+    --divider-handle: #555555;
+
+    --iframe-bg: #1e1e1e;
+    --iframe-overlay-bg: rgba(30, 30, 30, 0.9);
+
+    color: var(--app-text);
+    background-color: var(--app-bg);
   }
 
   * {
@@ -302,12 +408,5 @@
   #app {
     height: 100vh;
     width: 100vw;
-  }
-
-  @media (prefers-color-scheme: dark) {
-    :root {
-      color: #f6f6f6;
-      background-color: #2f2f2f;
-    }
   }
 </style>

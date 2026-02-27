@@ -175,6 +175,79 @@
         {{ gitStore.hasRemote ? '推送到远程仓库' : '未配置远程仓库' }}
       </n-tooltip>
 
+      <!-- 分隔线 -->
+      <div class="toolbar-divider" aria-hidden="true" />
+
+      <!-- 主题切换按钮 -->
+      <!-- 需求 8.4: 支持浅色和深色主题模式 -->
+      <!-- 需求 8.5: 切换主题时立即应用到所有界面元素 -->
+      <n-tooltip trigger="hover" :delay="500">
+        <template #trigger>
+          <n-button
+            quaternary
+            size="small"
+            @click="themeStore.toggleTheme"
+            :aria-label="themeToggleLabel"
+          >
+            <template #icon>
+              <!-- 浅色模式图标（太阳） -->
+              <svg
+                v-if="themeStore.mode === 'light'"
+                class="icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="12" cy="12" r="5" />
+                <line x1="12" y1="1" x2="12" y2="3" />
+                <line x1="12" y1="21" x2="12" y2="23" />
+                <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
+                <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
+                <line x1="1" y1="12" x2="3" y2="12" />
+                <line x1="21" y1="12" x2="23" y2="12" />
+                <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
+                <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
+              </svg>
+              <!-- 深色模式图标（月亮） -->
+              <svg
+                v-else-if="themeStore.mode === 'dark'"
+                class="icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+              </svg>
+              <!-- 自动模式图标（显示器） -->
+              <svg
+                v-else
+                class="icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <rect x="2" y="3" width="20" height="14" rx="2" ry="2" />
+                <line x1="8" y1="21" x2="16" y2="21" />
+                <line x1="12" y1="17" x2="12" y2="21" />
+              </svg>
+            </template>
+          </n-button>
+        </template>
+        {{ themeToggleLabel }}
+      </n-tooltip>
+
     </div>
 
     <!-- 提交消息对话框 -->
@@ -198,11 +271,12 @@
 </template>
 
 <script setup lang="ts">
-  import { ref, onMounted, onUnmounted } from 'vue'
+  import { ref, computed, onMounted, onUnmounted } from 'vue'
   import { NButton, NTooltip, useMessage } from 'naive-ui'
   import { useProjectStore } from '../stores/project'
   import { useGitStore } from '../stores/git'
   import { useEditorStore } from '../stores/editor'
+  import { useThemeStore } from '../stores/theme'
   import CommitDialog from './CommitDialog.vue'
   import GitErrorDialog from './GitErrorDialog.vue'
 
@@ -213,6 +287,7 @@
   const projectStore = useProjectStore()
   const gitStore = useGitStore()
   const editorStore = useEditorStore()
+  const themeStore = useThemeStore()
   const message = useMessage()
 
   // ============================================================
@@ -227,6 +302,21 @@
 
   /** Git 状态轮询定时器 */
   let pollTimer: ReturnType<typeof setInterval> | null = null
+
+  /**
+   * 主题切换按钮的工具提示文本
+   * 需求 8.3: 鼠标悬停时显示工具提示
+   */
+  const themeToggleLabel = computed(() => {
+    switch (themeStore.mode) {
+      case 'light':
+        return '当前: 浅色主题（点击切换到深色）'
+      case 'dark':
+        return '当前: 深色主题（点击切换到自动）'
+      case 'auto':
+        return '当前: 跟随系统（点击切换到浅色）'
+    }
+  })
 
   // ============================================================
   // 方法
@@ -358,8 +448,8 @@
     justify-content: space-between;
     height: 40px;
     padding: 0 12px;
-    background-color: var(--n-color);
-    border-bottom: 1px solid var(--n-border-color);
+    background-color: var(--panel-bg);
+    border-bottom: 1px solid var(--border-color);
     user-select: none;
   }
 
@@ -374,7 +464,7 @@
   .project-name {
     font-size: 13px;
     font-weight: 600;
-    color: var(--n-text-color);
+    color: var(--text-primary);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -394,7 +484,7 @@
     align-items: center;
     gap: 4px;
     font-size: 12px;
-    color: var(--n-text-color);
+    color: var(--text-primary);
     cursor: default;
   }
 
@@ -413,7 +503,7 @@
 
   /* 非 Git 仓库提示 */
   .no-repo {
-    color: #999;
+    color: var(--text-muted);
     gap: 8px;
   }
 
@@ -429,7 +519,7 @@
   .toolbar-divider {
     width: 1px;
     height: 16px;
-    background-color: var(--n-border-color);
+    background-color: var(--border-color);
     margin: 0 4px;
   }
 
@@ -437,13 +527,5 @@
   .icon {
     width: 16px;
     height: 16px;
-  }
-
-  /* 深色模式适配 */
-  @media (prefers-color-scheme: dark) {
-    .toolbar {
-      background-color: #1a1a1a;
-      border-bottom-color: #333;
-    }
   }
 </style>

@@ -454,8 +454,8 @@
     justify-content: space-between;
     height: 32px;
     padding: 0 8px;
-    background-color: #f3f3f3;
-    border-bottom: 1px solid #e0e0e0;
+    background-color: var(--panel-bg);
+    border-bottom: 1px solid var(--border-color);
     font-size: 12px;
     user-select: none;
     flex-shrink: 0;
@@ -485,7 +485,7 @@
   }
 
   .status-text {
-    color: #666;
+    color: var(--text-secondary);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -501,14 +501,14 @@
     border: none;
     border-radius: 4px;
     background: transparent;
-    color: #616161;
+    color: var(--btn-text);
     cursor: pointer;
     transition: background-color 0.15s, color 0.15s;
   }
 
   .preview-action-btn:hover:not(:disabled) {
-    background-color: rgba(0, 0, 0, 0.08);
-    color: #333;
+    background-color: var(--btn-hover-bg);
+    color: var(--btn-hover-text);
   }
 
   .preview-action-btn:disabled {
@@ -530,7 +530,7 @@
     flex-direction: column;
   }
 
-  /* 占位符（停止/启动中/错误状态） */
+  /* 预览占位符 */
   .preview-placeholder {
     flex: 1;
     display: flex;
@@ -539,22 +539,22 @@
     align-items: center;
     gap: 16px;
     padding: 2rem;
-    color: #999;
+    color: var(--text-muted);
   }
 
   .placeholder-icon {
-    color: #ccc;
+    color: var(--text-muted);
   }
 
   .placeholder-text {
     font-size: 14px;
-    color: #666;
+    color: var(--text-secondary);
     margin: 0;
   }
 
   .placeholder-hint {
     font-size: 12px;
-    color: #999;
+    color: var(--text-muted);
     margin: 0;
   }
 
@@ -570,7 +570,7 @@
     flex: 1;
     width: 100%;
     border: none;
-    background-color: #fff;
+    background-color: var(--iframe-bg);
   }
 
   /* iframe 加载遮罩 */
@@ -585,9 +585,9 @@
     justify-content: center;
     align-items: center;
     gap: 12px;
-    background-color: rgba(255, 255, 255, 0.9);
+    background-color: var(--iframe-overlay-bg);
     z-index: 10;
-    color: #666;
+    color: var(--text-secondary);
     font-size: 13px;
   }
 
@@ -664,56 +664,5 @@
     color: #666;
     text-align: center;
     padding: 16px;
-  }
-
-  /* 深色模式适配 */
-  @media (prefers-color-scheme: dark) {
-    .preview-toolbar {
-      background-color: #252526;
-      border-bottom-color: #3c3c3c;
-    }
-
-    .status-text {
-      color: #aaa;
-    }
-
-    .preview-action-btn {
-      color: #aaa;
-    }
-
-    .preview-action-btn:hover:not(:disabled) {
-      background-color: rgba(255, 255, 255, 0.1);
-      color: #e0e0e0;
-    }
-
-    .preview-action-btn.active {
-      background-color: rgba(255, 255, 255, 0.15);
-      color: #4fc3f7;
-    }
-
-    .preview-placeholder {
-      color: #666;
-    }
-
-    .placeholder-icon {
-      color: #555;
-    }
-
-    .placeholder-text {
-      color: #aaa;
-    }
-
-    .placeholder-hint {
-      color: #666;
-    }
-
-    .preview-iframe {
-      background-color: #1e1e1e;
-    }
-
-    .iframe-loading-overlay {
-      background-color: rgba(30, 30, 30, 0.9);
-      color: #aaa;
-    }
   }
 </style>
