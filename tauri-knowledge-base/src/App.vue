@@ -6,6 +6,7 @@
   import { useEditorStore } from './stores/editor'
   import { useFileSystemStore } from './stores/filesystem'
   import { usePreviewStore } from './stores/preview'
+  import { useLayoutStore } from './stores/layout'
   import { extractPermalink } from './utils/frontmatter'
   import NodejsNotInstalledDialog from './components/NodejsNotInstalledDialog.vue'
   import WelcomeScreen from './components/WelcomeScreen.vue'
@@ -15,6 +16,7 @@
   import FileTree from './components/FileTree.vue'
   import EditorPane from './components/EditorPane.vue'
   import PreviewPane from './components/PreviewPane.vue'
+  import SplitDivider from './components/SplitDivider.vue'
 
   // 使用环境 store
   const environmentStore = useEnvironmentStore()
@@ -31,17 +33,22 @@
   // 使用预览 store
   const previewStore = usePreviewStore()
 
+  // 使用布局 store
+  const layoutStore = useLayoutStore()
+
   // 对话框显示状态
   const showNodejsDialog = ref(false)
 
   // 项目创建向导显示状态
   const showProjectWizard = ref(false)
 
+  // 编辑器和预览面板的 DOM 引用（用于拖动时获取实际宽度）
+  const editorMainRef = ref<HTMLElement | null>(null)
+  const previewPanelRef = ref<HTMLElement | null>(null)
+
   // 检查环境
   const checkEnvironment = async () => {
     await environmentStore.checkEnvironment()
-
-    // 如果 Node.js 未安装，显示对话框
     if (!environmentStore.nodeInstalled) {
       showNodejsDialog.value = true
     }
@@ -71,13 +78,10 @@
 
   /**
    * 处理文件树中选择文件
-   * 读取文件内容并加载到编辑器 store
-   * 如果是 Markdown 文件且包含 permalink，自动导航预览面板
    */
   const handleSelectFile = async (path: string) => {
     try {
       const content = await fileSystemStore.readFile(path)
-      // 从路径中提取文件名
       const separator = path.includes('\\') ? '\\' : '/'
       const name = path.split(separator).pop() || ''
       editorStore.loadFile(
@@ -103,14 +107,26 @@
     }
   }
 
-  // 组件挂载时检查环境
+  /**
+   * 处理编辑器/预览分隔条拖动
+   * 将 DOM 引用传递给 store 以获取实际宽度
+   */
+  const handleEditorPreviewDrag = (delta: number) => {
+    layoutStore.resizeEditorPreview(
+      delta,
+      editorMainRef.value ?? undefined,
+      previewPanelRef.value ?? undefined,
+    )
+  }
+
+  // 组件挂载时检查环境并初始化布局
   onMounted(() => {
     checkEnvironment()
+    layoutStore.initLayout()
   })
 </script>
 
 <template>
-  <!-- 使用 NDialogProvider 和 NMessageProvider 包裹以支持 useDialog 和 useMessage -->
   <n-dialog-provider>
     <n-message-provider>
       <div class="app-container">
@@ -128,25 +144,51 @@
 
           <!-- 已打开项目时显示工具栏 + 编辑器布局 -->
           <template v-else>
-            <!-- 工具栏：显示 Git 状态和操作按钮 -->
             <Toolbar />
 
             <div class="editor-layout">
-              <!-- 左侧文件树面板 -->
-              <aside class="file-tree-panel">
+              <!-- 左侧文件树面板：固定宽度 -->
+              <aside
+                class="file-tree-panel"
+                :style="{ width: layoutStore.fileTreeWidth + 'px' }"
+              >
                 <FileTree @select-file="handleSelectFile" />
               </aside>
 
-              <!-- 主编辑区域 -->
-              <div class="editor-main">
+              <!-- 文件树与编辑器之间的分隔条 -->
+              <SplitDivider
+                direction="vertical"
+                @drag="layoutStore.resizeFileTree"
+                @drag-start="layoutStore.startDragging"
+                @drag-end="layoutStore.stopDragging"
+              />
+
+              <!-- 主编辑区域：flex-grow 按比例分配 -->
+              <div
+                ref="editorMainRef"
+                class="editor-main"
+                :style="{ flexGrow: layoutStore.editorFlex, minWidth: '300px' }"
+              >
                 <EditorPane v-if="editorStore.hasFile" />
                 <div v-else class="editor-empty">
                   <p style="color: #999">从左侧文件树中选择一个文件开始编辑</p>
                 </div>
               </div>
 
-              <!-- 右侧预览窗格 -->
-              <aside class="preview-panel">
+              <!-- 编辑器与预览之间的分隔条 -->
+              <SplitDivider
+                direction="vertical"
+                @drag="handleEditorPreviewDrag"
+                @drag-start="layoutStore.startDragging"
+                @drag-end="layoutStore.stopDragging"
+              />
+
+              <!-- 右侧预览窗格：flex-grow 按比例分配 -->
+              <aside
+                ref="previewPanelRef"
+                class="preview-panel"
+                :style="{ flexGrow: layoutStore.previewFlex, minWidth: '300px' }"
+              >
                 <PreviewPane />
               </aside>
             </div>
@@ -183,38 +225,35 @@
     overflow: hidden;
   }
 
-  /* 编辑器布局：左侧文件树 + 右侧编辑区 */
+  /* 编辑器布局：文件树 + 分隔条 + 编辑器 + 分隔条 + 预览 */
   .editor-layout {
     flex: 1;
     display: flex;
     overflow: hidden;
   }
 
-  /* 文件树面板 */
+  /* 文件树面板：固定宽度，不参与 flex 伸缩 */
   .file-tree-panel {
-    width: 240px;
-    min-width: 180px;
-    max-width: 400px;
-    border-right: 1px solid #e8e8e8;
+    flex-shrink: 0;
+    flex-grow: 0;
     display: flex;
     flex-direction: column;
     overflow: hidden;
   }
 
-  /* 主编辑区域 */
+  /* 主编辑区域：通过 flex-grow 按比例分配空间 */
   .editor-main {
-    flex: 1;
+    flex-shrink: 1;
+    flex-basis: 0;
     display: flex;
     flex-direction: column;
     overflow: hidden;
   }
 
-  /* 右侧预览面板 */
+  /* 右侧预览面板：通过 flex-grow 按比例分配空间 */
   .preview-panel {
-    width: 50%;
-    min-width: 300px;
-    max-width: 70%;
-    border-left: 1px solid #e8e8e8;
+    flex-shrink: 1;
+    flex-basis: 0;
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -228,16 +267,6 @@
     justify-content: center;
     align-items: center;
     padding: 2rem;
-  }
-
-  @media (prefers-color-scheme: dark) {
-    .file-tree-panel {
-      border-right-color: #404040;
-    }
-
-    .preview-panel {
-      border-left-color: #404040;
-    }
   }
 </style>
 

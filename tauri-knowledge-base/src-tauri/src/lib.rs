@@ -10,6 +10,8 @@ mod git;
 mod project;
 // PTY（伪终端）管理模块
 mod pty;
+// 布局约束模块（仅用于属性测试）
+mod layout;
 
 use devserver::{start_dev_server, stop_dev_server, get_server_status, find_available_port, DevServerManager};
 use environment::{check_nodejs, get_nodejs_version, check_package_manager};

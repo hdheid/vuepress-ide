@@ -13,3 +13,11 @@ export { useEnvironmentStore, type PackageManagerInfo } from './environment.ts'
 export { useFileSystemStore, type TreeNode, type FileChangeEvent } from './filesystem.ts'
 export { useGitStore, type GitStatus, type CommitResult } from './git.ts'
 export { usePreviewStore, type ServerLogEntry } from './preview.ts'
+export {
+  useLayoutStore,
+  type LayoutConfig,
+  MIN_PANE_WIDTH,
+  MIN_FILE_TREE_WIDTH,
+  MAX_FILE_TREE_WIDTH,
+  DEFAULT_FILE_TREE_WIDTH,
+} from './layout.ts'
