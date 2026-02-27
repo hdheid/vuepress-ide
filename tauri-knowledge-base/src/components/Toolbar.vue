@@ -1,13 +1,15 @@
 <template>
   <!--
     工具栏组件
+    需求 8.2: 工具栏显示在应用程序顶部并包含常用操作按钮
+    需求 8.3: 鼠标悬停在按钮上时显示工具提示
     需求 6.1: 保存所有已修改的文件到磁盘
     需求 6.2: 暂存所有更改并创建 Git 提交
     需求 6.3: 提示用户输入提交消息
     需求 6.4: 将本地提交推送到远程仓库
     需求 6.6: 显示当前 Git 状态（分支名称、未提交更改数量）
   -->
-  <div class="toolbar">
+  <div class="toolbar" role="toolbar" aria-label="主工具栏">
     <!-- 左侧：项目名称 -->
     <div class="toolbar-left">
       <span class="project-name" :title="projectStore.projectPath">
@@ -19,28 +21,40 @@
     <div class="toolbar-center">
       <template v-if="gitStore.isRepo">
         <!-- 分支名称 -->
-        <div class="git-info" :title="`当前分支: ${gitStore.branch}`">
-          <svg
-            class="icon"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <line x1="6" y1="3" x2="6" y2="15" />
-            <circle cx="18" cy="6" r="3" />
-            <circle cx="6" cy="18" r="3" />
-            <path d="M18 9a9 9 0 0 1-9 9" />
-          </svg>
-          <span class="branch-name">{{ gitStore.branch }}</span>
-        </div>
+        <n-tooltip trigger="hover" :delay="500">
+          <template #trigger>
+            <div class="git-info">
+              <!-- Git 分支图标 -->
+              <svg
+                class="icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <line x1="6" y1="3" x2="6" y2="15" />
+                <circle cx="18" cy="6" r="3" />
+                <circle cx="6" cy="18" r="3" />
+                <path d="M18 9a9 9 0 0 1-9 9" />
+              </svg>
+              <span class="branch-name">{{ gitStore.branch }}</span>
+            </div>
+          </template>
+          当前分支: {{ gitStore.branch }}
+        </n-tooltip>
 
         <!-- 变更数量徽标 -->
-        <div v-if="gitStore.hasChanges" class="git-info changes-badge" title="未提交的变更">
-          <span class="change-count">{{ gitStore.totalChanges }} 个变更</span>
-        </div>
+        <n-tooltip v-if="gitStore.hasChanges" trigger="hover" :delay="500">
+          <template #trigger>
+            <div class="git-info changes-badge">
+              <span class="change-count">{{ gitStore.totalChanges }} 个变更</span>
+            </div>
+          </template>
+          {{ gitStore.modifiedCount }} 个已修改, {{ gitStore.untrackedCount }} 个未跟踪
+        </n-tooltip>
       </template>
 
       <!-- 非 Git 仓库提示 -->
@@ -62,6 +76,42 @@
 
     <!-- 右侧：操作按钮 -->
     <div class="toolbar-right">
+      <!-- 保存按钮 -->
+      <n-tooltip trigger="hover" :delay="500">
+        <template #trigger>
+          <n-button
+            quaternary
+            size="small"
+            :disabled="!editorStore.hasFile || !editorStore.isDirty"
+            :loading="editorStore.isSaving"
+            @click="handleSave"
+            aria-label="保存文件"
+          >
+            <template #icon>
+              <!-- 保存图标 (floppy disk) -->
+              <svg
+                class="icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
+                <polyline points="17 21 17 13 7 13 7 21" />
+                <polyline points="7 3 7 8 15 8" />
+              </svg>
+            </template>
+          </n-button>
+        </template>
+        保存 (Ctrl+S)
+      </n-tooltip>
+
+      <!-- 分隔线 -->
+      <div class="toolbar-divider" aria-hidden="true" />
+
       <!-- 提交按钮 -->
       <n-tooltip trigger="hover" :delay="500">
         <template #trigger>
@@ -71,8 +121,10 @@
             :disabled="!gitStore.isRepo || !gitStore.hasChanges || gitStore.isBusy"
             :loading="gitStore.isCommitting"
             @click="handleCommit"
+            aria-label="提交变更"
           >
             <template #icon>
+              <!-- 提交图标 (checkmark) -->
               <svg
                 class="icon"
                 viewBox="0 0 24 24"
@@ -81,6 +133,7 @@
                 stroke-width="2"
                 stroke-linecap="round"
                 stroke-linejoin="round"
+                aria-hidden="true"
               >
                 <polyline points="20 6 9 17 4 12" />
               </svg>
@@ -99,8 +152,10 @@
             :disabled="!gitStore.isRepo || !gitStore.hasRemote || gitStore.isBusy"
             :loading="gitStore.isPushing"
             @click="handlePush"
+            aria-label="推送到远程仓库"
           >
             <template #icon>
+              <!-- 推送图标 (arrow up) -->
               <svg
                 class="icon"
                 viewBox="0 0 24 24"
@@ -109,6 +164,7 @@
                 stroke-width="2"
                 stroke-linecap="round"
                 stroke-linejoin="round"
+                aria-hidden="true"
               >
                 <line x1="12" y1="19" x2="12" y2="5" />
                 <polyline points="5 12 12 5 19 12" />
@@ -118,6 +174,7 @@
         </template>
         {{ gitStore.hasRemote ? '推送到远程仓库' : '未配置远程仓库' }}
       </n-tooltip>
+
     </div>
 
     <!-- 提交消息对话框 -->
@@ -145,6 +202,7 @@
   import { NButton, NTooltip, useMessage } from 'naive-ui'
   import { useProjectStore } from '../stores/project'
   import { useGitStore } from '../stores/git'
+  import { useEditorStore } from '../stores/editor'
   import CommitDialog from './CommitDialog.vue'
   import GitErrorDialog from './GitErrorDialog.vue'
 
@@ -154,6 +212,7 @@
 
   const projectStore = useProjectStore()
   const gitStore = useGitStore()
+  const editorStore = useEditorStore()
   const message = useMessage()
 
   // ============================================================
@@ -172,6 +231,19 @@
   // ============================================================
   // 方法
   // ============================================================
+
+  /**
+   * 保存当前文件
+   * 需求 6.1: 保存所有已修改的文件到磁盘
+   */
+  const handleSave = async () => {
+    const success = await editorStore.saveFile()
+    if (success) {
+      message.success('文件已保存')
+    } else if (editorStore.saveError) {
+      message.error(editorStore.saveError)
+    }
+  }
 
   /**
    * 打开提交对话框
@@ -323,6 +395,7 @@
     gap: 4px;
     font-size: 12px;
     color: var(--n-text-color);
+    cursor: default;
   }
 
   .branch-name {
