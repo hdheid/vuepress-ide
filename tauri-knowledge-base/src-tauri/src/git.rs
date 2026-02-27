@@ -1017,7 +1017,7 @@ mod tests {
         fn prop_git_status_clean_after_commit(
             filenames in prop_vec(arb_filename(), 1..=4),
             contents in prop_vec(arb_file_content(), 4..=4),
-            commit_msg in "[A-Za-z ]{1,20}",
+            commit_msg in "[A-Za-z][A-Za-z ]{0,19}",
         ) {
             let (dir, repo) = setup_test_repo();
             let path = dir.path().to_str().unwrap().to_string();

@@ -66,6 +66,12 @@ pub fn compute_new_flex(editor_w: f64, preview_w: f64, delta: f64) -> (f64, f64)
         return (1.0, 1.0);
     }
 
+    // 如果总宽度不足以容纳两个最小窗格，按当前比例返回
+    if total < 2.0 * MIN_PANE_WIDTH {
+        let ratio = editor_w / total;
+        return (ratio.max(0.01) * 2.0, (1.0 - ratio).max(0.01) * 2.0);
+    }
+
     let mut new_editor = editor_w + delta;
     let mut new_preview = preview_w - delta;
 

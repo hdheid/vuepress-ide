@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 744da330404e4c609c4bf531558c9566a33f81cf9d66d7d4ef61db5b800db5da # shrinks to filenames = ["a.md"], contents = ["#  \n\ng558x2I,m.q94PFRgJ.7NQd6Qm o", "# a J  eNyryBVDB b shcHOSIDu\n\na,N A.dtrE.P..bV43N 9mt1mTuTA.c5.Uc.D74 Px p7fth 83p7EoY.2Oe.3pI. qPGlUUf..,iv ,.0N j.Lm", "# ve L\n\nXiyr .8,D., e2 T.0gXL Uo 9 C,anB..T. XcIqdC,Q", "#    T y sF l PsCSBpBGDy j cR\n\nscE7tRB,.cqG.4.Oq. ygc YKlsOJ2lX5, F6,..mP,wp,hU27FxU O0,X6Rs"], commit_msg = " "
