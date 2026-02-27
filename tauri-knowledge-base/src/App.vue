@@ -19,6 +19,7 @@
   import PreviewPane from './components/PreviewPane.vue'
   import SplitDivider from './components/SplitDivider.vue'
   import SettingsDialog from './components/SettingsDialog.vue'
+  import ConfigManager from './components/ConfigManager.vue'
 
   // 使用配置 store
   import { useConfigStore } from './stores/config'
@@ -64,6 +65,9 @@
 
   // 设置对话框显示状态
   const showSettingsDialog = ref(false)
+
+  // 配置管理对话框显示状态
+  const showConfigManager = ref(false)
 
   // 编辑器和预览面板的 DOM 引用（用于拖动时获取实际宽度）
   const editorMainRef = ref<HTMLElement | null>(null)
@@ -175,7 +179,7 @@
 
           <!-- 已打开项目时显示工具栏 + 编辑器布局 -->
           <template v-else>
-            <Toolbar @open-settings="handleOpenSettings" />
+            <Toolbar @open-settings="handleOpenSettings" @open-config-manager="showConfigManager = true" />
 
             <div class="editor-layout">
               <!-- 左侧文件树面板：固定宽度 -->
@@ -237,6 +241,13 @@
         <SettingsDialog
           :visible="showSettingsDialog"
           @update:visible="showSettingsDialog = $event"
+        />
+
+        <!-- VuePress 配置管理对话框 -->
+        <ConfigManager
+          :visible="showConfigManager"
+          @update:visible="showConfigManager = $event"
+          @saved="() => {}"
         />
 
         <!-- 状态栏 -->
