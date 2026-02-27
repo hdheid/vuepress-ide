@@ -69,6 +69,276 @@
   }
 
   /**
+   * 在选中文本两侧包裹 Markdown 语法标记
+   * 如果没有选中文本，则插入标记并将光标放在中间
+   *
+   * @param editor - Monaco Editor 实例
+   * @param prefix - 前缀标记（如 `**`、`*`、`` ` ``）
+   * @param suffix - 后缀标记（默认与 prefix 相同）
+   */
+  const wrapSelection = (
+    editor: monaco.editor.ICodeEditor,
+    prefix: string,
+    suffix?: string
+  ) => {
+    const model = editor.getModel()
+    const selection = editor.getSelection()
+    if (!model || !selection) return
+
+    const sfx = suffix ?? prefix
+    const selectedText = model.getValueInRange(selection)
+
+    // 检查选中文本是否已被相同标记包裹，如果是则移除（toggle 行为）
+    if (selectedText.startsWith(prefix) && selectedText.endsWith(sfx) && selectedText.length >= prefix.length + sfx.length) {
+      // 移除包裹标记
+      const unwrapped = selectedText.slice(prefix.length, selectedText.length - sfx.length)
+      editor.executeEdits('markdown-shortcut', [
+        { range: selection, text: unwrapped },
+      ])
+      return
+    }
+
+    // 检查选区外侧是否已有标记（光标在标记内部选中了文本）
+    const startCol = selection.startColumn - prefix.length
+    const endCol = selection.endColumn + sfx.length
+    if (startCol >= 1 && endCol <= model.getLineMaxColumn(selection.endLineNumber)) {
+      const outerRange = new monaco.Range(
+        selection.startLineNumber,
+        startCol,
+        selection.endLineNumber,
+        endCol
+      )
+      const outerText = model.getValueInRange(outerRange)
+      if (outerText === prefix + selectedText + sfx) {
+        // 移除外侧标记
+        editor.executeEdits('markdown-shortcut', [
+          { range: outerRange, text: selectedText },
+        ])
+        return
+      }
+    }
+
+    if (selectedText) {
+      // 有选中文本：在两侧添加标记
+      editor.executeEdits('markdown-shortcut', [
+        { range: selection, text: `${prefix}${selectedText}${sfx}` },
+      ])
+    } else {
+      // 无选中文本：插入标记并将光标放在中间
+      const pos = selection.getStartPosition()
+      editor.executeEdits('markdown-shortcut', [
+        {
+          range: new monaco.Range(pos.lineNumber, pos.column, pos.lineNumber, pos.column),
+          text: `${prefix}${sfx}`,
+        },
+      ])
+      // 将光标移到标记中间
+      editor.setPosition({
+        lineNumber: pos.lineNumber,
+        column: pos.column + prefix.length,
+      })
+    }
+    editor.focus()
+  }
+
+  /**
+   * 在当前行首切换 Markdown 行级语法（如标题 `# `、列表 `- ` 等）
+   * 如果行首已有该前缀则移除，否则添加
+   *
+   * @param editor - Monaco Editor 实例
+   * @param linePrefix - 行首前缀（如 `# `、`- `、`> `）
+   */
+  const toggleLinePrefix = (
+    editor: monaco.editor.ICodeEditor,
+    linePrefix: string
+  ) => {
+    const model = editor.getModel()
+    const selection = editor.getSelection()
+    if (!model || !selection) return
+
+    const lineNumber = selection.startLineNumber
+    const lineContent = model.getLineContent(lineNumber)
+
+    if (lineContent.startsWith(linePrefix)) {
+      // 已有前缀，移除
+      const range = new monaco.Range(lineNumber, 1, lineNumber, linePrefix.length + 1)
+      editor.executeEdits('markdown-shortcut', [{ range, text: '' }])
+    } else {
+      // 添加前缀
+      const range = new monaco.Range(lineNumber, 1, lineNumber, 1)
+      editor.executeEdits('markdown-shortcut', [{ range, text: linePrefix }])
+    }
+    editor.focus()
+  }
+
+  /**
+   * 插入 Markdown 链接模板
+   * 如果有选中文本，将其作为链接文字；否则插入空模板
+   *
+   * @param editor - Monaco Editor 实例
+   */
+  const insertLink = (editor: monaco.editor.ICodeEditor) => {
+    const model = editor.getModel()
+    const selection = editor.getSelection()
+    if (!model || !selection) return
+
+    const selectedText = model.getValueInRange(selection)
+
+    if (selectedText) {
+      // 有选中文本：用作链接文字，光标定位到 URL 位置
+      editor.executeEdits('markdown-shortcut', [
+        { range: selection, text: `[${selectedText}](url)` },
+      ])
+      // 选中 "url" 方便用户直接输入
+      const endLine = selection.startLineNumber
+      const urlStart = selection.startColumn + selectedText.length + 2 // `[text](`
+      editor.setSelection(new monaco.Range(endLine, urlStart, endLine, urlStart + 3))
+    } else {
+      // 无选中文本：插入空链接模板
+      const pos = selection.getStartPosition()
+      editor.executeEdits('markdown-shortcut', [
+        {
+          range: new monaco.Range(pos.lineNumber, pos.column, pos.lineNumber, pos.column),
+          text: '[](url)',
+        },
+      ])
+      // 光标定位到方括号内
+      editor.setPosition({ lineNumber: pos.lineNumber, column: pos.column + 1 })
+    }
+    editor.focus()
+  }
+
+  /**
+   * 注册所有键盘快捷键
+   * 需求 2.3: Ctrl+S / Cmd+S 保存
+   * 需求 2.5: 常见编辑操作快捷键
+   *
+   * @param editor - Monaco Editor 实例
+   */
+  const registerKeyboardShortcuts = (editor: monaco.editor.IStandaloneCodeEditor) => {
+    // ---- 文件操作 ----
+
+    // Ctrl+S / Cmd+S: 保存文件
+    editor.addAction({
+      id: 'save-file',
+      label: '保存文件',
+      keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS],
+      run: async () => {
+        const store = useEditorStore()
+        await store.saveFile()
+      },
+    })
+
+    // ---- Markdown 格式化快捷键 ----
+
+    // Ctrl+B: 加粗 **text**
+    editor.addAction({
+      id: 'markdown-bold',
+      label: 'Markdown: 加粗',
+      keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyB],
+      run: (ed) => wrapSelection(ed, '**'),
+    })
+
+    // Ctrl+I: 斜体 *text*
+    editor.addAction({
+      id: 'markdown-italic',
+      label: 'Markdown: 斜体',
+      keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyI],
+      run: (ed) => wrapSelection(ed, '*'),
+    })
+
+    // Ctrl+Shift+S: 删除线 ~~text~~
+    editor.addAction({
+      id: 'markdown-strikethrough',
+      label: 'Markdown: 删除线',
+      keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyS],
+      run: (ed) => wrapSelection(ed, '~~'),
+    })
+
+    // Ctrl+`: 行内代码 `code`
+    editor.addAction({
+      id: 'markdown-inline-code',
+      label: 'Markdown: 行内代码',
+      keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.Backquote],
+      run: (ed) => wrapSelection(ed, '`'),
+    })
+
+    // Ctrl+K: 插入链接 [text](url)
+    editor.addAction({
+      id: 'markdown-link',
+      label: 'Markdown: 插入链接',
+      keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyK],
+      run: (ed) => insertLink(ed),
+    })
+
+    // Ctrl+Shift+C: 代码块 ```\n...\n```
+    editor.addAction({
+      id: 'markdown-code-block',
+      label: 'Markdown: 代码块',
+      keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyC],
+      run: (ed) => wrapSelection(ed, '```\n', '\n```'),
+    })
+
+    // ---- Markdown 行级快捷键 ----
+
+    // Ctrl+Shift+1: 一级标题
+    editor.addAction({
+      id: 'markdown-heading-1',
+      label: 'Markdown: 一级标题',
+      keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.Digit1],
+      run: (ed) => toggleLinePrefix(ed, '# '),
+    })
+
+    // Ctrl+Shift+2: 二级标题
+    editor.addAction({
+      id: 'markdown-heading-2',
+      label: 'Markdown: 二级标题',
+      keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.Digit2],
+      run: (ed) => toggleLinePrefix(ed, '## '),
+    })
+
+    // Ctrl+Shift+3: 三级标题
+    editor.addAction({
+      id: 'markdown-heading-3',
+      label: 'Markdown: 三级标题',
+      keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.Digit3],
+      run: (ed) => toggleLinePrefix(ed, '### '),
+    })
+
+    // Ctrl+Shift+Q: 引用块
+    editor.addAction({
+      id: 'markdown-blockquote',
+      label: 'Markdown: 引用',
+      keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyQ],
+      run: (ed) => toggleLinePrefix(ed, '> '),
+    })
+
+    // Ctrl+Shift+U: 无序列表
+    editor.addAction({
+      id: 'markdown-unordered-list',
+      label: 'Markdown: 无序列表',
+      keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyU],
+      run: (ed) => toggleLinePrefix(ed, '- '),
+    })
+
+    // Ctrl+Shift+O: 有序列表
+    editor.addAction({
+      id: 'markdown-ordered-list',
+      label: 'Markdown: 有序列表',
+      keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyO],
+      run: (ed) => toggleLinePrefix(ed, '1. '),
+    })
+
+    // Ctrl+Shift+T: 任务列表
+    editor.addAction({
+      id: 'markdown-task-list',
+      label: 'Markdown: 任务列表',
+      keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyT],
+      run: (ed) => toggleLinePrefix(ed, '- [ ] '),
+    })
+  }
+
+  /**
    * 初始化 Monaco Editor 实例
    */
   const initEditor = () => {
@@ -111,17 +381,13 @@
       editorStore.setCursorPosition(e.position.lineNumber, e.position.column)
     })
 
-    // 需求 2.3: 注册 Ctrl+S / Cmd+S 保存快捷键
-    editorInstance.addAction({
-      id: 'save-file',
-      label: '保存文件',
-      keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS],
-      run: async () => {
-        // 在回调中重新获取 store 实例，避免闭包中代理对象失效
-        const store = useEditorStore()
-        await store.saveFile()
-      },
-    })
+    // ============================================================
+    // 快捷键注册
+    // 需求 2.3: Ctrl+S / Cmd+S 保存
+    // 需求 2.5: 常见编辑操作快捷键
+    // ============================================================
+
+    registerKeyboardShortcuts(editorInstance)
 
     // 初始同步撤销/重做状态
     syncUndoRedoState()

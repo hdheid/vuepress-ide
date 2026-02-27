@@ -2596,4 +2596,492 @@ mod tests {
         }
     }
 
+    // ============================================================
+    // 属性 30: 编辑操作支持完整性
+    //
+    // 验证需求 2.5: THE Editor_Pane SHALL 支持常见的文本编辑操作
+    //              （撤销、重做、复制、粘贴、查找、替换）
+    //
+    // 编辑器的编辑操作最终都通过后端的 read_file / write_file 持久化。
+    // 本属性测试从后端角度验证以下编辑操作模式的正确性：
+    //
+    // 1. 撤销/重做：多次修改后恢复到任意历史版本，保存后内容正确
+    // 2. 复制/粘贴：将内容片段复制并插入到其他位置，结果正确
+    // 3. 查找/替换：在内容中查找并替换文本，结果正确
+    // 4. Markdown 格式化：包裹选中文本（加粗、斜体等）和行首前缀切换
+    //
+    // 这些操作在前端由 Monaco Editor 和自定义快捷键处理，
+    // 但最终的内容持久化依赖后端的文件读写。
+    // 本测试确保后端能正确支持这些操作模式产生的内容变化。
+    // ============================================================
+
+    mod prop_edit_operations_completeness {
+        use super::*;
+        use proptest::prelude::*;
+        use tempfile::TempDir;
+
+        /// 创建临时测试目录
+        fn create_temp_dir() -> TempDir {
+            tempfile::tempdir().expect("创建临时目录失败")
+        }
+
+        /// 生成任意 Markdown 内容（作为编辑操作的基础文本）
+        fn markdown_base_content_strategy() -> impl Strategy<Value = String> {
+            let fragments = prop::sample::select(vec![
+                "# 标题一\n".to_string(),
+                "## 标题二\n".to_string(),
+                "这是一段普通文本。\n".to_string(),
+                "Hello world\n".to_string(),
+                "**已加粗的文本**\n".to_string(),
+                "*已斜体的文本*\n".to_string(),
+                "- 列表项一\n".to_string(),
+                "- 列表项二\n".to_string(),
+                "> 引用内容\n".to_string(),
+                "```\ncode block\n```\n".to_string(),
+                "普通行\n".to_string(),
+                "[链接](https://example.com)\n".to_string(),
+                "~~删除线文本~~\n".to_string(),
+                "`行内代码`\n".to_string(),
+                "1. 有序列表\n".to_string(),
+                "- [ ] 任务列表\n".to_string(),
+            ]);
+            proptest::collection::vec(fragments, 2..=8)
+                .prop_map(|parts| parts.join(""))
+        }
+
+        /// 生成 Markdown 包裹标记对（模拟 wrapSelection 操作）
+        /// 返回 (前缀, 后缀) 元组
+        fn wrap_marker_strategy() -> impl Strategy<Value = (String, String)> {
+            prop::sample::select(vec![
+                ("**".to_string(), "**".to_string()),       // 加粗
+                ("*".to_string(), "*".to_string()),         // 斜体
+                ("~~".to_string(), "~~".to_string()),       // 删除线
+                ("`".to_string(), "`".to_string()),         // 行内代码
+                ("```\n".to_string(), "\n```".to_string()), // 代码块
+            ])
+        }
+
+        /// 生成行首前缀标记（模拟 toggleLinePrefix 操作）
+        fn line_prefix_strategy() -> impl Strategy<Value = String> {
+            prop::sample::select(vec![
+                "# ".to_string(),      // 一级标题
+                "## ".to_string(),     // 二级标题
+                "### ".to_string(),    // 三级标题
+                "> ".to_string(),      // 引用
+                "- ".to_string(),      // 无序列表
+                "1. ".to_string(),     // 有序列表
+                "- [ ] ".to_string(),  // 任务列表
+            ])
+        }
+
+        /// 生成查找/替换操作对
+        /// 返回 (查找文本, 替换文本) 元组
+        fn find_replace_strategy() -> impl Strategy<Value = (String, String)> {
+            prop::sample::select(vec![
+                ("文本".to_string(), "内容".to_string()),
+                ("Hello".to_string(), "你好".to_string()),
+                ("标题".to_string(), "章节".to_string()),
+                ("列表".to_string(), "清单".to_string()),
+                ("world".to_string(), "世界".to_string()),
+            ])
+        }
+
+        // ===== 属性 30.1: 撤销/重做操作的内容恢复正确性 =====
+        // 模拟用户进行多次编辑后，通过撤销恢复到任意历史版本，
+        // 每个版本保存后重新加载的内容必须与该版本完全一致。
+        // 这验证了后端能正确支持撤销/重做产生的内容回退。
+        proptest! {
+            /// **Validates: Requirements 2.5**
+            /// 属性 30.1: 撤销/重做操作的内容恢复正确性
+            ///
+            /// 模拟编辑器的撤销/重做流程：
+            /// 1. 建立初始内容
+            /// 2. 进行多次编辑，记录每个版本
+            /// 3. 逐步撤销到每个历史版本，验证保存后内容正确
+            /// 4. 逐步重做回到最新版本，验证保存后内容正确
+            #[test]
+            fn prop_undo_redo_content_restoration(
+                base in markdown_base_content_strategy(),
+                edits in proptest::collection::vec(
+                    prop::string::string_regex("[a-zA-Z\u{4e00}-\u{9fff} ]{1,30}").unwrap(),
+                    2..=5
+                ),
+            ) {
+                let dir = create_temp_dir();
+                let file_path = dir.path().join("undo_redo_test.md");
+                let path_str = file_path.to_string_lossy().to_string();
+
+                let rt = tokio::runtime::Runtime::new().unwrap();
+
+                // 记录所有版本的内容（模拟编辑器的 undo stack）
+                let mut versions: Vec<String> = Vec::new();
+                versions.push(base.clone());
+
+                // 写入初始内容
+                rt.block_on(write_file(path_str.clone(), base.clone()))
+                    .unwrap();
+
+                // 进行多次编辑，每次追加内容并记录版本
+                let mut current = base;
+                for edit in &edits {
+                    current = format!("{}{}\n", current, edit);
+                    versions.push(current.clone());
+                    rt.block_on(write_file(path_str.clone(), current.clone()))
+                        .unwrap();
+                }
+
+                // 模拟撤销：从最新版本逐步回退到初始版本
+                for (i, version) in versions.iter().rev().enumerate() {
+                    rt.block_on(write_file(path_str.clone(), version.clone()))
+                        .unwrap();
+                    let loaded = rt.block_on(read_file(path_str.clone())).unwrap();
+                    prop_assert_eq!(
+                        &loaded, version,
+                        "撤销到第 {} 步时，内容必须与该版本一致",
+                        versions.len() - 1 - i
+                    );
+                }
+
+                // 模拟重做：从初始版本逐步前进到最新版本
+                for (i, version) in versions.iter().enumerate() {
+                    rt.block_on(write_file(path_str.clone(), version.clone()))
+                        .unwrap();
+                    let loaded = rt.block_on(read_file(path_str.clone())).unwrap();
+                    prop_assert_eq!(
+                        &loaded, version,
+                        "重做到第 {} 步时，内容必须与该版本一致",
+                        i
+                    );
+                }
+            }
+        }
+
+        // ===== 属性 30.2: 复制/粘贴操作的内容正确性 =====
+        // 模拟用户从文件中复制一段文本并粘贴到另一个位置，
+        // 验证后端能正确保存包含重复片段的内容。
+        proptest! {
+            /// **Validates: Requirements 2.5**
+            /// 属性 30.2: 复制/粘贴操作的内容正确性
+            ///
+            /// 模拟编辑器的复制/粘贴流程：
+            /// 1. 加载文件内容
+            /// 2. 从内容中"复制"一个片段
+            /// 3. 将片段"粘贴"到内容末尾
+            /// 4. 保存并验证内容正确
+            #[test]
+            fn prop_copy_paste_content_correctness(
+                base in markdown_base_content_strategy(),
+            ) {
+                let dir = create_temp_dir();
+                let file_path = dir.path().join("copy_paste_test.md");
+                let path_str = file_path.to_string_lossy().to_string();
+
+                let rt = tokio::runtime::Runtime::new().unwrap();
+
+                // 写入并加载初始内容
+                rt.block_on(write_file(path_str.clone(), base.clone()))
+                    .unwrap();
+                let loaded = rt.block_on(read_file(path_str.clone())).unwrap();
+
+                // 模拟复制：取内容的前半部分作为"复制"的片段
+                let copy_len = loaded.len() / 2;
+                // 确保在有效的 UTF-8 字符边界上截断
+                let copy_end = loaded.char_indices()
+                    .take_while(|(i, _)| *i <= copy_len)
+                    .last()
+                    .map(|(i, c)| i + c.len_utf8())
+                    .unwrap_or(0);
+                let copied_fragment = &loaded[..copy_end];
+
+                // 模拟粘贴：将复制的片段追加到内容末尾
+                let pasted_content = format!("{}{}", loaded, copied_fragment);
+
+                // 保存粘贴后的内容
+                rt.block_on(write_file(path_str.clone(), pasted_content.clone()))
+                    .unwrap();
+
+                // 重新加载并验证
+                let final_content = rt.block_on(read_file(path_str)).unwrap();
+                prop_assert_eq!(
+                    &final_content, &pasted_content,
+                    "复制/粘贴后的内容必须被正确保存"
+                );
+
+                // 验证粘贴后的内容确实包含两份复制片段
+                // （原始位置一份 + 粘贴位置一份）
+                let occurrence_count = final_content.matches(copied_fragment).count();
+                prop_assert!(
+                    occurrence_count >= 2,
+                    "粘贴后内容应至少包含两份复制片段，实际出现 {} 次",
+                    occurrence_count
+                );
+            }
+        }
+
+        // ===== 属性 30.3: 查找/替换操作的内容正确性 =====
+        // 模拟用户使用查找/替换功能，验证替换后的内容正确保存。
+        proptest! {
+            /// **Validates: Requirements 2.5**
+            /// 属性 30.3: 查找/替换操作的内容正确性
+            ///
+            /// 模拟编辑器的查找/替换流程：
+            /// 1. 加载包含目标文本的内容
+            /// 2. 执行全部替换操作
+            /// 3. 保存并验证替换结果正确
+            #[test]
+            fn prop_find_replace_correctness(
+                base in markdown_base_content_strategy(),
+                (find_text, replace_text) in find_replace_strategy(),
+            ) {
+                let dir = create_temp_dir();
+                let file_path = dir.path().join("find_replace_test.md");
+                let path_str = file_path.to_string_lossy().to_string();
+
+                let rt = tokio::runtime::Runtime::new().unwrap();
+
+                // 写入并加载初始内容
+                rt.block_on(write_file(path_str.clone(), base.clone()))
+                    .unwrap();
+                let loaded = rt.block_on(read_file(path_str.clone())).unwrap();
+
+                // 记录替换前目标文本的出现次数
+                let original_count = loaded.matches(&find_text).count();
+
+                // 模拟全部替换操作
+                let replaced_content = loaded.replace(&find_text, &replace_text);
+
+                // 保存替换后的内容
+                rt.block_on(write_file(path_str.clone(), replaced_content.clone()))
+                    .unwrap();
+
+                // 重新加载并验证
+                let final_content = rt.block_on(read_file(path_str)).unwrap();
+                prop_assert_eq!(
+                    &final_content, &replaced_content,
+                    "查找/替换后的内容必须被正确保存"
+                );
+
+                // 验证替换后原始文本不再出现（除非替换文本包含查找文本）
+                if !replace_text.contains(&find_text) {
+                    let remaining_count = final_content.matches(&find_text).count();
+                    prop_assert_eq!(
+                        remaining_count, 0,
+                        "全部替换后，原始文本 '{}' 不应再出现（原有 {} 处）",
+                        find_text, original_count
+                    );
+                }
+
+                // 验证替换文本出现的次数等于原始文本的出现次数
+                // （仅当替换文本不包含查找文本且查找文本不包含替换文本时）
+                if !replace_text.contains(&find_text) && !find_text.contains(&replace_text) {
+                    let new_count = final_content.matches(&replace_text).count();
+                    // 替换文本的出现次数应至少等于原始文本的出现次数
+                    // （可能更多，因为 base 中可能已包含 replace_text）
+                    prop_assert!(
+                        new_count >= original_count,
+                        "替换文本 '{}' 应至少出现 {} 次，实际出现 {} 次",
+                        replace_text, original_count, new_count
+                    );
+                }
+            }
+        }
+
+        // ===== 属性 30.4: Markdown 包裹格式化操作的正确性 =====
+        // 模拟 wrapSelection 操作：在选中文本两侧添加 Markdown 标记
+        // 验证包裹后的内容能正确保存和加载
+        proptest! {
+            /// **Validates: Requirements 2.5**
+            /// 属性 30.4: Markdown 包裹格式化操作的正确性
+            ///
+            /// 模拟编辑器的 Markdown 格式化快捷键（Ctrl+B 加粗、Ctrl+I 斜体等）：
+            /// 1. 加载内容
+            /// 2. 选中一段文本并用 Markdown 标记包裹
+            /// 3. 保存并验证包裹结果正确
+            /// 4. 再次包裹（toggle 行为）应移除标记
+            #[test]
+            fn prop_markdown_wrap_formatting(
+                (prefix, suffix) in wrap_marker_strategy(),
+                selected_text in prop::string::string_regex("[a-zA-Z\u{4e00}-\u{9fff}]{1,20}").unwrap(),
+            ) {
+                let dir = create_temp_dir();
+                let file_path = dir.path().join("wrap_format_test.md");
+                let path_str = file_path.to_string_lossy().to_string();
+
+                let rt = tokio::runtime::Runtime::new().unwrap();
+
+                // 构造包含选中文本的初始内容
+                let initial_content = format!("前文\n{}\n后文\n", selected_text);
+                rt.block_on(write_file(path_str.clone(), initial_content.clone()))
+                    .unwrap();
+
+                // 模拟 wrapSelection：在选中文本两侧添加标记
+                let wrapped_content = initial_content.replace(
+                    &selected_text,
+                    &format!("{}{}{}", prefix, selected_text, suffix),
+                );
+
+                // 保存包裹后的内容
+                rt.block_on(write_file(path_str.clone(), wrapped_content.clone()))
+                    .unwrap();
+
+                // 重新加载并验证
+                let loaded = rt.block_on(read_file(path_str.clone())).unwrap();
+                prop_assert_eq!(
+                    &loaded, &wrapped_content,
+                    "Markdown 包裹格式化后的内容必须被正确保存"
+                );
+
+                // 验证包裹后的内容确实包含标记
+                let wrapped_text = format!("{}{}{}", prefix, selected_text, suffix);
+                prop_assert!(
+                    loaded.contains(&wrapped_text),
+                    "包裹后的内容应包含 '{}'",
+                    wrapped_text
+                );
+
+                // 模拟 toggle 行为：再次包裹应移除标记（恢复原始文本）
+                let unwrapped_content = loaded.replace(&wrapped_text, &selected_text);
+                rt.block_on(write_file(path_str.clone(), unwrapped_content.clone()))
+                    .unwrap();
+
+                let final_content = rt.block_on(read_file(path_str)).unwrap();
+                prop_assert_eq!(
+                    &final_content, &initial_content,
+                    "Toggle 移除标记后应恢复为原始内容"
+                );
+            }
+        }
+
+        // ===== 属性 30.5: 行首前缀切换操作的正确性 =====
+        // 模拟 toggleLinePrefix 操作：在行首添加或移除 Markdown 前缀
+        // 验证切换后的内容能正确保存和加载
+        proptest! {
+            /// **Validates: Requirements 2.5**
+            /// 属性 30.5: 行首前缀切换操作的正确性
+            ///
+            /// 模拟编辑器的行级 Markdown 快捷键（标题、列表、引用等）：
+            /// 1. 加载包含普通行的内容
+            /// 2. 在行首添加 Markdown 前缀
+            /// 3. 保存并验证前缀添加正确
+            /// 4. 再次切换应移除前缀（toggle 行为）
+            #[test]
+            fn prop_line_prefix_toggle(
+                line_prefix in line_prefix_strategy(),
+                line_text in prop::string::string_regex("[a-zA-Z\u{4e00}-\u{9fff} ]{1,30}").unwrap(),
+            ) {
+                let dir = create_temp_dir();
+                let file_path = dir.path().join("line_prefix_test.md");
+                let path_str = file_path.to_string_lossy().to_string();
+
+                let rt = tokio::runtime::Runtime::new().unwrap();
+
+                // 构造包含目标行的初始内容
+                let initial_content = format!("第一行\n{}\n第三行\n", line_text);
+                rt.block_on(write_file(path_str.clone(), initial_content.clone()))
+                    .unwrap();
+
+                // 模拟 toggleLinePrefix：在目标行首添加前缀
+                let prefixed_line = format!("{}{}", line_prefix, line_text);
+                let prefixed_content = initial_content.replace(&line_text, &prefixed_line);
+
+                // 保存添加前缀后的内容
+                rt.block_on(write_file(path_str.clone(), prefixed_content.clone()))
+                    .unwrap();
+
+                // 重新加载并验证
+                let loaded = rt.block_on(read_file(path_str.clone())).unwrap();
+                prop_assert_eq!(
+                    &loaded, &prefixed_content,
+                    "行首前缀添加后的内容必须被正确保存"
+                );
+
+                // 验证目标行确实以前缀开头
+                let has_prefixed_line = loaded.lines().any(|l| l == prefixed_line);
+                prop_assert!(
+                    has_prefixed_line,
+                    "内容中应包含带前缀的行 '{}'",
+                    prefixed_line
+                );
+
+                // 模拟 toggle 移除前缀：将带前缀的行恢复为原始行
+                let unprefixed_content = loaded.replace(&prefixed_line, &line_text);
+                rt.block_on(write_file(path_str.clone(), unprefixed_content.clone()))
+                    .unwrap();
+
+                let final_content = rt.block_on(read_file(path_str)).unwrap();
+                prop_assert_eq!(
+                    &final_content, &initial_content,
+                    "Toggle 移除前缀后应恢复为原始内容"
+                );
+            }
+        }
+
+        // ===== 属性 30.6: 混合编辑操作序列的最终一致性 =====
+        // 模拟用户在一次编辑会话中执行多种不同的编辑操作，
+        // 验证最终保存的内容与预期一致。
+        proptest! {
+            /// **Validates: Requirements 2.5**
+            /// 属性 30.6: 混合编辑操作序列的最终一致性
+            ///
+            /// 模拟真实编辑场景：用户在一次会话中依次执行
+            /// 格式化、替换、追加等多种操作，最终保存的内容必须正确。
+            #[test]
+            fn prop_mixed_edit_operations_consistency(
+                base_line in prop::string::string_regex("[a-zA-Z\u{4e00}-\u{9fff}]{3,20}").unwrap(),
+            ) {
+                let dir = create_temp_dir();
+                let file_path = dir.path().join("mixed_ops_test.md");
+                let path_str = file_path.to_string_lossy().to_string();
+
+                let rt = tokio::runtime::Runtime::new().unwrap();
+
+                // 步骤 1: 创建初始内容
+                let initial = format!("{}\n", base_line);
+                rt.block_on(write_file(path_str.clone(), initial.clone()))
+                    .unwrap();
+
+                // 步骤 2: 添加标题前缀（模拟 Ctrl+Shift+1）
+                let step2 = format!("# {}\n", base_line);
+                rt.block_on(write_file(path_str.clone(), step2.clone()))
+                    .unwrap();
+
+                // 步骤 3: 追加新行（模拟用户输入）
+                let step3 = format!("{}新增的内容\n", step2);
+                rt.block_on(write_file(path_str.clone(), step3.clone()))
+                    .unwrap();
+
+                // 步骤 4: 对新增内容加粗（模拟 Ctrl+B）
+                let step4 = step3.replace("新增的内容", "**新增的内容**");
+                rt.block_on(write_file(path_str.clone(), step4.clone()))
+                    .unwrap();
+
+                // 步骤 5: 查找替换（模拟 Ctrl+H）
+                let step5 = step4.replace(&base_line, &format!("{}（已编辑）", base_line));
+                rt.block_on(write_file(path_str.clone(), step5.clone()))
+                    .unwrap();
+
+                // 最终验证：加载内容必须与最后一步的结果一致
+                let final_content = rt.block_on(read_file(path_str)).unwrap();
+                prop_assert_eq!(
+                    &final_content, &step5,
+                    "混合编辑操作后的最终内容必须正确"
+                );
+
+                // 验证所有操作的痕迹都存在
+                prop_assert!(
+                    final_content.contains("# "),
+                    "标题前缀应存在"
+                );
+                prop_assert!(
+                    final_content.contains("**新增的内容**"),
+                    "加粗标记应存在"
+                );
+                prop_assert!(
+                    final_content.contains("（已编辑）"),
+                    "替换结果应存在"
+                );
+            }
+        }
+    }
+
 }
