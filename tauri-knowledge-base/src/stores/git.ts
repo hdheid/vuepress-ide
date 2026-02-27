@@ -5,17 +5,19 @@
  * 需求 6.1: 保存所有已修改的文件到磁盘
  * 需求 6.2: 暂存所有更改并创建 Git 提交
  * 需求 6.4: 将本地提交推送到远程仓库
+ * 需求 6.5: Git 操作失败时显示错误消息并提供详细错误信息
  * 需求 6.6: 显示当前 Git 状态（分支名称、未提交更改数量）
  * 需求 6.7: 提供初始化 Git 仓库的选项
  * 需求 6.8: 推送前检查远程仓库配置
+ * 需求 11.7: Git 操作产生冲突时提供清晰的冲突解决指导
  */
 
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { GitService } from '../services/git'
-import type { GitStatus, CommitResult } from '../services/git'
+import { GitService, parseGitError } from '../services/git'
+import type { GitStatus, CommitResult, GitErrorInfo } from '../services/git'
 
-export type { GitStatus, CommitResult }
+export type { GitStatus, CommitResult, GitErrorInfo }
 
 export const useGitStore = defineStore('git', () => {
   // ============================================================
@@ -36,8 +38,10 @@ export const useGitStore = defineStore('git', () => {
   const isPushing = ref(false)
   /** 是否正在初始化仓库 */
   const isInitializing = ref(false)
-  /** 错误信息 */
+  /** 简单错误消息（向后兼容） */
   const error = ref<string | null>(null)
+  /** 结构化错误信息（包含类型、详情和建议） */
+  const errorInfo = ref<GitErrorInfo | null>(null)
   /** 最近一次提交结果 */
   const lastCommit = ref<CommitResult | null>(null)
 
@@ -71,6 +75,23 @@ export const useGitStore = defineStore('git', () => {
     () => isLoading.value || isCommitting.value || isPushing.value || isInitializing.value,
   )
 
+  /** 是否存在合并冲突 */
+  const hasConflict = computed(() => errorInfo.value?.kind === 'MergeConflict')
+
+  // ============================================================
+  // 内部辅助方法
+  // ============================================================
+
+  /**
+   * 设置结构化错误信息
+   * 同时更新 error（简单消息）和 errorInfo（结构化信息）
+   */
+  const setError = (err: unknown) => {
+    const info = parseGitError(err)
+    errorInfo.value = info
+    error.value = info.message
+  }
+
   // ============================================================
   // 方法
   // ============================================================
@@ -84,6 +105,7 @@ export const useGitStore = defineStore('git', () => {
   const setRepoPath = async (path: string) => {
     repoPath.value = path
     error.value = null
+    errorInfo.value = null
     lastCommit.value = null
     await refreshStatus()
   }
@@ -97,6 +119,7 @@ export const useGitStore = defineStore('git', () => {
 
     isLoading.value = true
     error.value = null
+    errorInfo.value = null
 
     try {
       const result = await GitService.getStatus(repoPath.value)
@@ -117,6 +140,7 @@ export const useGitStore = defineStore('git', () => {
    * 暂存所有更改并创建提交
    *
    * 需求 6.2: 暂存所有更改并创建一个 Git 提交
+   * 需求 6.5: 操作失败时显示详细错误信息
    *
    * @param message - 提交消息
    * @returns 提交结果，如果失败返回 null
@@ -124,11 +148,13 @@ export const useGitStore = defineStore('git', () => {
   const commitAll = async (message: string): Promise<CommitResult | null> => {
     if (!repoPath.value) {
       error.value = '未打开项目'
+      errorInfo.value = null
       return null
     }
 
     isCommitting.value = true
     error.value = null
+    errorInfo.value = null
 
     try {
       // 先暂存所有更改
@@ -140,8 +166,7 @@ export const useGitStore = defineStore('git', () => {
       await refreshStatus()
       return result
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '提交失败'
-      error.value = msg
+      setError(err)
       return null
     } finally {
       isCommitting.value = false
@@ -152,6 +177,7 @@ export const useGitStore = defineStore('git', () => {
    * 推送到远程仓库
    *
    * 需求 6.4: 将本地提交推送到远程仓库
+   * 需求 6.5: 操作失败时显示详细错误信息
    * 需求 6.8: 推送前检查远程仓库配置
    *
    * @returns 推送是否成功
@@ -159,17 +185,28 @@ export const useGitStore = defineStore('git', () => {
   const push = async (): Promise<boolean> => {
     if (!repoPath.value) {
       error.value = '未打开项目'
+      errorInfo.value = null
       return false
     }
 
     // 推送前检查远程仓库配置
     if (!hasRemote.value) {
-      error.value = '未配置远程仓库 (origin)，请先添加远程仓库'
+      errorInfo.value = {
+        kind: 'NoRemote',
+        message: '未配置远程仓库 (origin)，请先添加远程仓库',
+        detail: null,
+        suggestions: [
+          '请先添加远程仓库，例如: git remote add origin <仓库地址>',
+          '可以在终端中执行上述命令后重试',
+        ],
+      }
+      error.value = errorInfo.value.message
       return false
     }
 
     isPushing.value = true
     error.value = null
+    errorInfo.value = null
 
     try {
       await GitService.push(repoPath.value)
@@ -177,8 +214,7 @@ export const useGitStore = defineStore('git', () => {
       await refreshStatus()
       return true
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '推送失败'
-      error.value = msg
+      setError(err)
       return false
     } finally {
       isPushing.value = false
@@ -195,11 +231,13 @@ export const useGitStore = defineStore('git', () => {
   const initRepo = async (): Promise<boolean> => {
     if (!repoPath.value) {
       error.value = '未打开项目'
+      errorInfo.value = null
       return false
     }
 
     isInitializing.value = true
     error.value = null
+    errorInfo.value = null
 
     try {
       await GitService.init(repoPath.value)
@@ -207,8 +245,7 @@ export const useGitStore = defineStore('git', () => {
       await refreshStatus()
       return true
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '初始化 Git 仓库失败'
-      error.value = msg
+      setError(err)
       return false
     } finally {
       isInitializing.value = false
@@ -220,6 +257,7 @@ export const useGitStore = defineStore('git', () => {
    */
   const clearError = () => {
     error.value = null
+    errorInfo.value = null
   }
 
   /**
@@ -235,6 +273,7 @@ export const useGitStore = defineStore('git', () => {
     isPushing.value = false
     isInitializing.value = false
     error.value = null
+    errorInfo.value = null
     lastCommit.value = null
   }
 
@@ -248,6 +287,7 @@ export const useGitStore = defineStore('git', () => {
     isPushing,
     isInitializing,
     error,
+    errorInfo,
     lastCommit,
     // 计算属性
     branch,
@@ -258,6 +298,7 @@ export const useGitStore = defineStore('git', () => {
     totalChanges,
     hasChanges,
     isBusy,
+    hasConflict,
     // 方法
     setRepoPath,
     refreshStatus,

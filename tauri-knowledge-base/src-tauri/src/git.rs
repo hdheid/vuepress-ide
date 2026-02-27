@@ -12,6 +12,167 @@ use serde::{Deserialize, Serialize};
 // 数据结构定义
 // ============================================================
 
+/// Git 错误类型枚举
+/// 用于前端根据错误类型显示不同的提示和指导信息
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub enum GitErrorKind {
+    /// 路径不是 Git 仓库
+    NotARepo,
+    /// 未配置远程仓库
+    NoRemote,
+    /// 认证失败（SSH 或凭据）
+    AuthFailed,
+    /// 提交消息为空
+    EmptyMessage,
+    /// 存在合并冲突
+    MergeConflict,
+    /// 网络连接失败
+    NetworkError,
+    /// 索引/暂存区操作失败
+    IndexError,
+    /// 推送被拒绝（远程有新提交）
+    PushRejected,
+    /// 其他未分类错误
+    Unknown,
+}
+
+/// Git 操作的结构化错误信息
+/// 包含错误类型、用户友好的消息和解决建议
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct GitErrorInfo {
+    /// 错误类型分类
+    pub kind: GitErrorKind,
+    /// 用户友好的错误消息
+    pub message: String,
+    /// 详细的技术错误信息（来自 git2 等底层库）
+    pub detail: Option<String>,
+    /// 解决建议列表
+    pub suggestions: Vec<String>,
+}
+
+impl GitErrorInfo {
+    /// 根据 git2 错误创建结构化错误信息
+    fn from_git2_error(err: &git2::Error, context: &str) -> Self {
+        let kind = classify_git2_error(err);
+        let suggestions = get_suggestions_for_kind(&kind, Some(err));
+        GitErrorInfo {
+            kind,
+            message: format!("{}: {}", context, err.message()),
+            detail: Some(format!(
+                "错误码: {:?}, 类别: {:?}",
+                err.code(),
+                err.class()
+            )),
+            suggestions,
+        }
+    }
+
+    /// 创建简单的错误信息（无底层 git2 错误）
+    fn simple(kind: GitErrorKind, message: String) -> Self {
+        let suggestions = get_suggestions_for_kind(&kind, None);
+        GitErrorInfo {
+            kind,
+            message,
+            detail: None,
+            suggestions,
+        }
+    }
+
+    /// 转换为 JSON 字符串，用于通过 Tauri IPC 返回给前端
+    fn to_error_string(&self) -> String {
+        serde_json::to_string(self).unwrap_or_else(|_| self.message.clone())
+    }
+}
+
+/// 根据 git2 错误码分类错误类型
+fn classify_git2_error(err: &git2::Error) -> GitErrorKind {
+    match err.code() {
+        git2::ErrorCode::NotFound => {
+            // 根据错误消息进一步区分
+            if err.message().contains("remote") {
+                GitErrorKind::NoRemote
+            } else {
+                GitErrorKind::NotARepo
+            }
+        }
+        git2::ErrorCode::Auth => GitErrorKind::AuthFailed,
+        git2::ErrorCode::Conflict | git2::ErrorCode::MergeConflict => GitErrorKind::MergeConflict,
+        git2::ErrorCode::NotFastForward => GitErrorKind::PushRejected,
+        _ => {
+            // 通过错误消息进一步判断
+            let msg = err.message().to_lowercase();
+            if msg.contains("auth") || msg.contains("credential") || msg.contains("ssh") {
+                GitErrorKind::AuthFailed
+            } else if msg.contains("conflict") || msg.contains("merge") {
+                GitErrorKind::MergeConflict
+            } else if msg.contains("network")
+                || msg.contains("connect")
+                || msg.contains("resolve host")
+                || msg.contains("timed out")
+            {
+                GitErrorKind::NetworkError
+            } else if msg.contains("non-fast-forward") || msg.contains("rejected") {
+                GitErrorKind::PushRejected
+            } else if msg.contains("index") {
+                GitErrorKind::IndexError
+            } else {
+                GitErrorKind::Unknown
+            }
+        }
+    }
+}
+
+/// 根据错误类型生成解决建议
+fn get_suggestions_for_kind(kind: &GitErrorKind, err: Option<&git2::Error>) -> Vec<String> {
+    match kind {
+        GitErrorKind::NotARepo => vec![
+            "请确认当前目录是一个有效的 Git 仓库".to_string(),
+            "可以点击工具栏的「初始化」按钮创建新的 Git 仓库".to_string(),
+        ],
+        GitErrorKind::NoRemote => vec![
+            "请先添加远程仓库，例如: git remote add origin <仓库地址>".to_string(),
+            "可以在终端中执行上述命令后重试".to_string(),
+        ],
+        GitErrorKind::AuthFailed => vec![
+            "请检查 SSH 密钥是否已添加到 ssh-agent".to_string(),
+            "如果使用 HTTPS，请确认 Git 凭据助手已正确配置".to_string(),
+            "可以尝试在终端中执行 ssh -T git@github.com 测试连接".to_string(),
+        ],
+        GitErrorKind::MergeConflict => vec![
+            "存在合并冲突，请先解决冲突后再提交".to_string(),
+            "冲突文件中会包含 <<<<<<< 和 >>>>>>> 标记".to_string(),
+            "解决冲突后，保存文件并重新暂存、提交".to_string(),
+        ],
+        GitErrorKind::PushRejected => vec![
+            "远程仓库包含本地没有的提交，请先拉取最新代码".to_string(),
+            "可以在终端中执行 git pull --rebase 后重试推送".to_string(),
+        ],
+        GitErrorKind::NetworkError => vec![
+            "请检查网络连接是否正常".to_string(),
+            "如果使用代理，请确认 Git 代理配置正确".to_string(),
+        ],
+        GitErrorKind::IndexError => vec![
+            "暂存区操作失败，可能存在文件锁定".to_string(),
+            "尝试删除 .git/index.lock 文件后重试".to_string(),
+        ],
+        GitErrorKind::EmptyMessage => vec![
+            "提交消息不能为空，请输入有意义的提交说明".to_string(),
+        ],
+        GitErrorKind::Unknown => {
+            let mut suggestions = vec![
+                "请查看详细错误信息以了解具体原因".to_string(),
+            ];
+            if let Some(e) = err {
+                let msg = e.message();
+                if !msg.is_empty() {
+                    suggestions.push(format!("底层错误: {}", msg));
+                }
+            }
+            suggestions
+        }
+    }
+}
+
 /// Git 仓库状态信息
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct GitStatus {
@@ -53,8 +214,9 @@ pub struct CommitResult {
 #[tauri::command]
 pub fn git_get_status(repo_path: String) -> Result<GitStatus, String> {
     // 打开 Git 仓库
-    let repo = Repository::open(&repo_path)
-        .map_err(|e| format!("无法打开 Git 仓库: {}", e))?;
+    let repo = Repository::open(&repo_path).map_err(|e| {
+        GitErrorInfo::from_git2_error(&e, "无法打开 Git 仓库").to_error_string()
+    })?;
 
     // 获取当前分支名称
     let branch = match repo.head() {
@@ -68,9 +230,9 @@ pub fn git_get_status(repo_path: String) -> Result<GitStatus, String> {
     opts.include_untracked(true);
     opts.recurse_untracked_dirs(true);
 
-    let statuses = repo
-        .statuses(Some(&mut opts))
-        .map_err(|e| format!("无法获取仓库状态: {}", e))?;
+    let statuses = repo.statuses(Some(&mut opts)).map_err(|e| {
+        GitErrorInfo::from_git2_error(&e, "无法获取仓库状态").to_error_string()
+    })?;
 
     let mut modified_files = Vec::new();
     let mut untracked_files = Vec::new();
@@ -123,27 +285,30 @@ pub fn git_get_status(repo_path: String) -> Result<GitStatus, String> {
 /// - `Err(String)` - 暂存失败
 #[tauri::command]
 pub fn git_stage_all(repo_path: String) -> Result<(), String> {
-    let repo = Repository::open(&repo_path)
-        .map_err(|e| format!("无法打开 Git 仓库: {}", e))?;
+    let repo = Repository::open(&repo_path).map_err(|e| {
+        GitErrorInfo::from_git2_error(&e, "无法打开 Git 仓库").to_error_string()
+    })?;
 
-    let mut index = repo
-        .index()
-        .map_err(|e| format!("无法获取索引: {}", e))?;
+    let mut index = repo.index().map_err(|e| {
+        GitErrorInfo::from_git2_error(&e, "无法获取索引").to_error_string()
+    })?;
 
     // 添加所有文件到暂存区（包括新文件和修改的文件）
     index
         .add_all(["*"].iter(), IndexAddOption::DEFAULT, None)
-        .map_err(|e| format!("暂存文件失败: {}", e))?;
+        .map_err(|e| {
+            GitErrorInfo::from_git2_error(&e, "暂存文件失败").to_error_string()
+        })?;
 
     // 同时处理已删除的文件：更新索引以反映工作区中已删除的文件
-    index
-        .update_all(["*"].iter(), None)
-        .map_err(|e| format!("更新索引失败: {}", e))?;
+    index.update_all(["*"].iter(), None).map_err(|e| {
+        GitErrorInfo::from_git2_error(&e, "更新索引失败").to_error_string()
+    })?;
 
     // 将索引写入磁盘
-    index
-        .write()
-        .map_err(|e| format!("写入索引失败: {}", e))?;
+    index.write().map_err(|e| {
+        GitErrorInfo::from_git2_error(&e, "写入索引失败").to_error_string()
+    })?;
 
     Ok(())
 }
@@ -164,41 +329,48 @@ pub fn git_stage_all(repo_path: String) -> Result<(), String> {
 pub fn git_commit(repo_path: String, message: String) -> Result<CommitResult, String> {
     // 验证提交消息不为空
     if message.trim().is_empty() {
-        return Err("提交消息不能为空".to_string());
+        return Err(GitErrorInfo::simple(
+            GitErrorKind::EmptyMessage,
+            "提交消息不能为空".to_string(),
+        )
+        .to_error_string());
     }
 
-    let repo = Repository::open(&repo_path)
-        .map_err(|e| format!("无法打开 Git 仓库: {}", e))?;
+    let repo = Repository::open(&repo_path).map_err(|e| {
+        GitErrorInfo::from_git2_error(&e, "无法打开 Git 仓库").to_error_string()
+    })?;
 
-    let mut index = repo
-        .index()
-        .map_err(|e| format!("无法获取索引: {}", e))?;
+    let mut index = repo.index().map_err(|e| {
+        GitErrorInfo::from_git2_error(&e, "无法获取索引").to_error_string()
+    })?;
 
     // 将索引写入树对象
-    let tree_oid = index
-        .write_tree()
-        .map_err(|e| format!("写入树对象失败: {}", e))?;
+    let tree_oid = index.write_tree().map_err(|e| {
+        GitErrorInfo::from_git2_error(&e, "写入树对象失败").to_error_string()
+    })?;
 
-    let tree = repo
-        .find_tree(tree_oid)
-        .map_err(|e| format!("查找树对象失败: {}", e))?;
+    let tree = repo.find_tree(tree_oid).map_err(|e| {
+        GitErrorInfo::from_git2_error(&e, "查找树对象失败").to_error_string()
+    })?;
 
     // 创建签名（使用 Git 配置中的用户信息，或使用默认值）
     let signature = repo
         .signature()
         .or_else(|_| Signature::now("Knowledge Base User", "user@knowledge-base.local"))
-        .map_err(|e| format!("创建签名失败: {}", e))?;
+        .map_err(|e| {
+            GitErrorInfo::from_git2_error(&e, "创建签名失败").to_error_string()
+        })?;
 
     // 获取父提交（如果存在）
     let parent_commit = match repo.head() {
         Ok(head) => {
-            let oid = head
-                .target()
-                .ok_or_else(|| "HEAD 引用无效".to_string())?;
-            Some(
-                repo.find_commit(oid)
-                    .map_err(|e| format!("查找父提交失败: {}", e))?,
-            )
+            let oid = head.target().ok_or_else(|| {
+                GitErrorInfo::simple(GitErrorKind::Unknown, "HEAD 引用无效".to_string())
+                    .to_error_string()
+            })?;
+            Some(repo.find_commit(oid).map_err(|e| {
+                GitErrorInfo::from_git2_error(&e, "查找父提交失败").to_error_string()
+            })?)
         }
         // 空仓库，没有父提交（这将是第一次提交）
         Err(_) => None,
@@ -220,7 +392,9 @@ pub fn git_commit(repo_path: String, message: String) -> Result<CommitResult, St
             &tree,
             &parents,
         )
-        .map_err(|e| format!("创建提交失败: {}", e))?;
+        .map_err(|e| {
+            GitErrorInfo::from_git2_error(&e, "创建提交失败").to_error_string()
+        })?;
 
     Ok(CommitResult {
         hash: commit_oid.to_string(),
@@ -242,22 +416,31 @@ pub fn git_commit(repo_path: String, message: String) -> Result<CommitResult, St
 /// - `Err(String)` - 推送失败（如无远程仓库、认证失败等）
 #[tauri::command]
 pub fn git_push(repo_path: String) -> Result<(), String> {
-    let repo = Repository::open(&repo_path)
-        .map_err(|e| format!("无法打开 Git 仓库: {}", e))?;
+    let repo = Repository::open(&repo_path).map_err(|e| {
+        GitErrorInfo::from_git2_error(&e, "无法打开 Git 仓库").to_error_string()
+    })?;
 
     // 检查是否配置了远程仓库
-    let mut remote = repo
-        .find_remote("origin")
-        .map_err(|_| "未配置远程仓库 (origin)，请先添加远程仓库".to_string())?;
+    let mut remote = repo.find_remote("origin").map_err(|_| {
+        GitErrorInfo::simple(
+            GitErrorKind::NoRemote,
+            "未配置远程仓库 (origin)，请先添加远程仓库".to_string(),
+        )
+        .to_error_string()
+    })?;
 
     // 获取当前分支名称，用于构建 refspec
-    let head = repo
-        .head()
-        .map_err(|e| format!("无法获取 HEAD: {}", e))?;
+    let head = repo.head().map_err(|e| {
+        GitErrorInfo::from_git2_error(&e, "无法获取 HEAD").to_error_string()
+    })?;
 
-    let branch_name = head
-        .shorthand()
-        .ok_or_else(|| "无法获取当前分支名称".to_string())?;
+    let branch_name = head.shorthand().ok_or_else(|| {
+        GitErrorInfo::simple(
+            GitErrorKind::Unknown,
+            "无法获取当前分支名称".to_string(),
+        )
+        .to_error_string()
+    })?;
 
     let refspec = format!("refs/heads/{}:refs/heads/{}", branch_name, branch_name);
 
@@ -291,7 +474,9 @@ pub fn git_push(repo_path: String) -> Result<(), String> {
     // 执行推送
     remote
         .push(&[&refspec], Some(&mut push_options))
-        .map_err(|e| format!("推送失败: {}", e))?;
+        .map_err(|e| {
+            GitErrorInfo::from_git2_error(&e, "推送失败").to_error_string()
+        })?;
 
     Ok(())
 }
@@ -308,8 +493,9 @@ pub fn git_push(repo_path: String) -> Result<(), String> {
 /// - `Err(String)` - 初始化失败
 #[tauri::command]
 pub fn git_init(repo_path: String) -> Result<(), String> {
-    Repository::init(&repo_path)
-        .map_err(|e| format!("初始化 Git 仓库失败: {}", e))?;
+    Repository::init(&repo_path).map_err(|e| {
+        GitErrorInfo::from_git2_error(&e, "初始化 Git 仓库失败").to_error_string()
+    })?;
     Ok(())
 }
 
@@ -326,8 +512,9 @@ pub fn git_init(repo_path: String) -> Result<(), String> {
 /// - `Err(String)` - 检查失败
 #[tauri::command]
 pub fn git_check_remote(repo_path: String) -> Result<bool, String> {
-    let repo = Repository::open(&repo_path)
-        .map_err(|e| format!("无法打开 Git 仓库: {}", e))?;
+    let repo = Repository::open(&repo_path).map_err(|e| {
+        GitErrorInfo::from_git2_error(&e, "无法打开 Git 仓库").to_error_string()
+    })?;
 
     // 先将结果绑定到变量，避免 Remote 的生命周期问题
     let has_remote = repo.find_remote("origin").is_ok();

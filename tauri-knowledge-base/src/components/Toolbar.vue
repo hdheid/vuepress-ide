@@ -109,6 +109,13 @@
       @confirm="handleCommitConfirm"
       @cancel="showCommitDialog = false"
     />
+
+    <!-- Git 错误详情对话框 -->
+    <GitErrorDialog
+      :visible="showErrorDialog"
+      :error-info="gitStore.errorInfo"
+      @close="handleCloseErrorDialog"
+    />
   </div>
 </template>
 
@@ -118,6 +125,7 @@
   import { useProjectStore } from '../stores/project'
   import { useGitStore } from '../stores/git'
   import CommitDialog from './CommitDialog.vue'
+  import GitErrorDialog from './GitErrorDialog.vue'
 
   // ============================================================
   // Store 实例
@@ -133,6 +141,9 @@
 
   /** 提交对话框是否可见 */
   const showCommitDialog = ref(false)
+
+  /** Git 错误详情对话框是否可见 */
+  const showErrorDialog = ref(false)
 
   /** Git 状态轮询定时器 */
   let pollTimer: ReturnType<typeof setInterval> | null = null
@@ -152,6 +163,7 @@
 
   /**
    * 确认提交
+   * 需求 6.5: 操作失败时显示详细错误信息
    * @param commitMessage - 用户输入的提交消息
    */
   const handleCommitConfirm = async (commitMessage: string) => {
@@ -159,6 +171,10 @@
     if (result) {
       showCommitDialog.value = false
       message.success(`提交成功: ${result.hash.substring(0, 7)}`)
+    } else if (gitStore.errorInfo) {
+      // 有结构化错误信息时，显示详情对话框
+      showCommitDialog.value = false
+      showErrorDialog.value = true
     } else if (gitStore.error) {
       message.error(gitStore.error)
     }
@@ -167,11 +183,15 @@
   /**
    * 推送到远程仓库
    * 需求 6.4: 将本地提交推送到远程仓库
+   * 需求 6.5: 操作失败时显示详细错误信息
    */
   const handlePush = async () => {
     const success = await gitStore.push()
     if (success) {
       message.success('推送成功')
+    } else if (gitStore.errorInfo) {
+      // 有结构化错误信息时，显示详情对话框
+      showErrorDialog.value = true
     } else if (gitStore.error) {
       message.error(gitStore.error)
     }
@@ -185,9 +205,19 @@
     const success = await gitStore.initRepo()
     if (success) {
       message.success('Git 仓库初始化成功')
+    } else if (gitStore.errorInfo) {
+      showErrorDialog.value = true
     } else if (gitStore.error) {
       message.error(gitStore.error)
     }
+  }
+
+  /**
+   * 关闭错误详情对话框并清除错误状态
+   */
+  const handleCloseErrorDialog = () => {
+    showErrorDialog.value = false
+    gitStore.clearError()
   }
 
   /**
