@@ -2,6 +2,8 @@
 mod environment;
 // 文件系统操作模块
 mod filesystem;
+// Git 版本控制模块
+mod git;
 // 项目管理模块
 mod project;
 // PTY（伪终端）管理模块
@@ -13,6 +15,7 @@ use filesystem::{
     create_file, create_directory, rename_path, delete_path,
     watch_directory, unwatch_directory, FileWatcherManager,
 };
+use git::{git_get_status, git_stage_all, git_commit, git_push, git_init, git_check_remote};
 use project::{validate_project, get_recent_projects, add_recent_project, list_subdirectories};
 use pty::{spawn_pty_process, write_pty_input, kill_pty_process, resize_pty, PtyManager};
 
@@ -56,7 +59,14 @@ pub fn run() {
             delete_path,
             // 文件系统监控命令
             watch_directory,
-            unwatch_directory
+            unwatch_directory,
+            // Git 版本控制命令
+            git_get_status,
+            git_stage_all,
+            git_commit,
+            git_push,
+            git_init,
+            git_check_remote
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

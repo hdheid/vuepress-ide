@@ -9,6 +9,7 @@
   import WelcomeScreen from './components/WelcomeScreen.vue'
   import ProjectWizard from './components/ProjectWizard.vue'
   import StatusBar from './components/StatusBar.vue'
+  import Toolbar from './components/Toolbar.vue'
   import FileTree from './components/FileTree.vue'
   import EditorPane from './components/EditorPane.vue'
 
@@ -110,21 +111,26 @@
           <!-- 未打开项目时显示欢迎界面 -->
           <WelcomeScreen v-if="!projectStore.hasProject" @create-project="handleCreateProject" />
 
-          <!-- 已打开项目时显示编辑器布局 -->
-          <div v-else class="editor-layout">
-            <!-- 左侧文件树面板 -->
-            <aside class="file-tree-panel">
-              <FileTree @select-file="handleSelectFile" />
-            </aside>
+          <!-- 已打开项目时显示工具栏 + 编辑器布局 -->
+          <template v-else>
+            <!-- 工具栏：显示 Git 状态和操作按钮 -->
+            <Toolbar />
 
-            <!-- 主编辑区域 -->
-            <div class="editor-main">
-              <EditorPane v-if="editorStore.hasFile" />
-              <div v-else class="editor-empty">
-                <p style="color: #999">从左侧文件树中选择一个文件开始编辑</p>
+            <div class="editor-layout">
+              <!-- 左侧文件树面板 -->
+              <aside class="file-tree-panel">
+                <FileTree @select-file="handleSelectFile" />
+              </aside>
+
+              <!-- 主编辑区域 -->
+              <div class="editor-main">
+                <EditorPane v-if="editorStore.hasFile" />
+                <div v-else class="editor-empty">
+                  <p style="color: #999">从左侧文件树中选择一个文件开始编辑</p>
+                </div>
               </div>
             </div>
-          </div>
+          </template>
         </main>
 
         <!-- 项目创建向导 -->
@@ -153,7 +159,8 @@
   .main-content {
     flex: 1;
     display: flex;
-    overflow: auto;
+    flex-direction: column;
+    overflow: hidden;
   }
 
   /* 编辑器布局：左侧文件树 + 右侧编辑区 */

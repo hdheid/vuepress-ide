@@ -1,0 +1,325 @@
+<template>
+  <!--
+    工具栏组件
+    需求 6.1: 保存所有已修改的文件到磁盘
+    需求 6.2: 暂存所有更改并创建 Git 提交
+    需求 6.3: 提示用户输入提交消息
+    需求 6.4: 将本地提交推送到远程仓库
+    需求 6.6: 显示当前 Git 状态（分支名称、未提交更改数量）
+  -->
+  <div class="toolbar">
+    <!-- 左侧：项目名称 -->
+    <div class="toolbar-left">
+      <span class="project-name" :title="projectStore.projectPath">
+        {{ projectStore.projectName }}
+      </span>
+    </div>
+
+    <!-- 中间：Git 状态信息 -->
+    <div class="toolbar-center">
+      <template v-if="gitStore.isRepo">
+        <!-- 分支名称 -->
+        <div class="git-info" :title="`当前分支: ${gitStore.branch}`">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+               stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="6" y1="3" x2="6" y2="15" />
+            <circle cx="18" cy="6" r="3" />
+            <circle cx="6" cy="18" r="3" />
+            <path d="M18 9a9 9 0 0 1-9 9" />
+          </svg>
+          <span class="branch-name">{{ gitStore.branch }}</span>
+        </div>
+
+        <!-- 变更数量徽标 -->
+        <div v-if="gitStore.hasChanges" class="git-info changes-badge" title="未提交的变更">
+          <span class="change-count">{{ gitStore.totalChanges }} 个变更</span>
+        </div>
+      </template>
+
+      <!-- 非 Git 仓库提示 -->
+      <template v-else-if="projectStore.hasProject">
+        <div class="git-info no-repo">
+          <span>非 Git 仓库</span>
+          <n-button
+            text
+            type="primary"
+            size="tiny"
+            :loading="gitStore.isInitializing"
+            @click="handleInitRepo"
+          >
+            初始化
+          </n-button>
+        </div>
+      </template>
+    </div>
+
+    <!-- 右侧：操作按钮 -->
+    <div class="toolbar-right">
+      <!-- 提交按钮 -->
+      <n-tooltip trigger="hover" :delay="500">
+        <template #trigger>
+          <n-button
+            quaternary
+            size="small"
+            :disabled="!gitStore.isRepo || !gitStore.hasChanges || gitStore.isBusy"
+            :loading="gitStore.isCommitting"
+            @click="handleCommit"
+          >
+            <template #icon>
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                   stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="20 6 9 17 4 12" />
+              </svg>
+            </template>
+          </n-button>
+        </template>
+        提交变更
+      </n-tooltip>
+
+      <!-- 发布（推送）按钮 -->
+      <n-tooltip trigger="hover" :delay="500">
+        <template #trigger>
+          <n-button
+            quaternary
+            size="small"
+            :disabled="!gitStore.isRepo || !gitStore.hasRemote || gitStore.isBusy"
+            :loading="gitStore.isPushing"
+            @click="handlePush"
+          >
+            <template #icon>
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                   stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="12" y1="19" x2="12" y2="5" />
+                <polyline points="5 12 12 5 19 12" />
+              </svg>
+            </template>
+          </n-button>
+        </template>
+        {{ gitStore.hasRemote ? '推送到远程仓库' : '未配置远程仓库' }}
+      </n-tooltip>
+    </div>
+
+    <!-- 提交消息对话框 -->
+    <CommitDialog
+      :visible="showCommitDialog"
+      :modified-count="gitStore.modifiedCount"
+      :untracked-count="gitStore.untrackedCount"
+      :staged-count="gitStore.stagedCount"
+      :loading="gitStore.isCommitting"
+      @confirm="handleCommitConfirm"
+      @cancel="showCommitDialog = false"
+    />
+  </div>
+</template>
+
+<script setup lang="ts">
+  import { ref, onMounted, onUnmounted } from 'vue'
+  import { NButton, NTooltip, useMessage } from 'naive-ui'
+  import { useProjectStore } from '../stores/project'
+  import { useGitStore } from '../stores/git'
+  import CommitDialog from './CommitDialog.vue'
+
+  // ============================================================
+  // Store 实例
+  // ============================================================
+
+  const projectStore = useProjectStore()
+  const gitStore = useGitStore()
+  const message = useMessage()
+
+  // ============================================================
+  // 状态
+  // ============================================================
+
+  /** 提交对话框是否可见 */
+  const showCommitDialog = ref(false)
+
+  /** Git 状态轮询定时器 */
+  let pollTimer: ReturnType<typeof setInterval> | null = null
+
+  // ============================================================
+  // 方法
+  // ============================================================
+
+  /**
+   * 打开提交对话框
+   * 需求 6.2: 暂存所有更改并创建 Git 提交
+   * 需求 6.3: 提示用户输入提交消息
+   */
+  const handleCommit = () => {
+    showCommitDialog.value = true
+  }
+
+  /**
+   * 确认提交
+   * @param commitMessage - 用户输入的提交消息
+   */
+  const handleCommitConfirm = async (commitMessage: string) => {
+    const result = await gitStore.commitAll(commitMessage)
+    if (result) {
+      showCommitDialog.value = false
+      message.success(`提交成功: ${result.hash.substring(0, 7)}`)
+    } else if (gitStore.error) {
+      message.error(gitStore.error)
+    }
+  }
+
+  /**
+   * 推送到远程仓库
+   * 需求 6.4: 将本地提交推送到远程仓库
+   */
+  const handlePush = async () => {
+    const success = await gitStore.push()
+    if (success) {
+      message.success('推送成功')
+    } else if (gitStore.error) {
+      message.error(gitStore.error)
+    }
+  }
+
+  /**
+   * 初始化 Git 仓库
+   * 需求 6.7: 提供初始化 Git 仓库的选项
+   */
+  const handleInitRepo = async () => {
+    const success = await gitStore.initRepo()
+    if (success) {
+      message.success('Git 仓库初始化成功')
+    } else if (gitStore.error) {
+      message.error(gitStore.error)
+    }
+  }
+
+  /**
+   * 启动 Git 状态轮询
+   * 每 5 秒刷新一次 Git 状态，保持 UI 同步
+   */
+  const startPolling = () => {
+    // 先立即刷新一次
+    if (projectStore.hasProject && projectStore.projectPath) {
+      gitStore.setRepoPath(projectStore.projectPath)
+    }
+    // 定时轮询
+    pollTimer = setInterval(() => {
+      if (projectStore.hasProject && gitStore.isRepo && !gitStore.isBusy) {
+        gitStore.refreshStatus()
+      }
+    }, 5000)
+  }
+
+  /** 停止轮询 */
+  const stopPolling = () => {
+    if (pollTimer) {
+      clearInterval(pollTimer)
+      pollTimer = null
+    }
+  }
+
+  // ============================================================
+  // 生命周期
+  // ============================================================
+
+  onMounted(() => {
+    startPolling()
+  })
+
+  onUnmounted(() => {
+    stopPolling()
+  })
+</script>
+
+<style scoped>
+  .toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 40px;
+    padding: 0 12px;
+    background-color: var(--n-color);
+    border-bottom: 1px solid var(--n-border-color);
+    user-select: none;
+  }
+
+  /* 左侧：项目名称 */
+  .toolbar-left {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    flex-shrink: 1;
+  }
+
+  .project-name {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--n-text-color);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 200px;
+  }
+
+  /* 中间：Git 状态 */
+  .toolbar-center {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-shrink: 0;
+  }
+
+  .git-info {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+    color: var(--n-text-color);
+  }
+
+  .branch-name {
+    max-width: 150px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* 变更数量徽标 */
+  .changes-badge .change-count {
+    color: #e8a300;
+    font-weight: 500;
+  }
+
+  /* 非 Git 仓库提示 */
+  .no-repo {
+    color: #999;
+    gap: 8px;
+  }
+
+  /* 右侧：操作按钮 */
+  .toolbar-right {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  /* 分隔线 */
+  .toolbar-divider {
+    width: 1px;
+    height: 16px;
+    background-color: var(--n-border-color);
+    margin: 0 4px;
+  }
+
+  /* SVG 图标统一大小 */
+  .icon {
+    width: 16px;
+    height: 16px;
+  }
+
+  /* 深色模式适配 */
+  @media (prefers-color-scheme: dark) {
+    .toolbar {
+      background-color: #1a1a1a;
+      border-bottom-color: #333;
+    }
+  }
+</style>
