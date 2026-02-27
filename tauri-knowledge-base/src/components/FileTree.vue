@@ -87,7 +87,11 @@
             <n-icon :component="RenameIcon" :size="14" />
             <span>重命名</span>
           </div>
-          <div class="context-menu-item context-menu-item--danger" role="menuitem" @click="handleDeleteNode">
+          <div
+            class="context-menu-item context-menu-item--danger"
+            role="menuitem"
+            @click="handleDeleteNode"
+          >
             <n-icon :component="DeleteIcon" :size="14" />
             <span>删除</span>
           </div>
@@ -502,7 +506,9 @@
         'stroke-linejoin': 'round',
       },
       [
-        h('path', { d: 'M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z' }),
+        h('path', {
+          d: 'M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z',
+        }),
         h('line', { x1: '12', y1: '11', x2: '12', y2: '17' }),
         h('line', { x1: '9', y1: '14', x2: '15', y2: '14' }),
       ]
@@ -521,9 +527,7 @@
         'stroke-linecap': 'round',
         'stroke-linejoin': 'round',
       },
-      [
-        h('path', { d: 'M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z' }),
-      ]
+      [h('path', { d: 'M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z' })]
     )
 
   /** 删除图标 */
@@ -541,7 +545,9 @@
       },
       [
         h('polyline', { points: '3 6 5 6 21 6' }),
-        h('path', { d: 'M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2' }),
+        h('path', {
+          d: 'M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2',
+        }),
       ]
     )
 

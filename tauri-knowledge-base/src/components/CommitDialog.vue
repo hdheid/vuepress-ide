@@ -42,9 +42,7 @@
         @keydown.ctrl.enter="handleConfirm"
         @keydown.meta.enter="handleConfirm"
       />
-      <div class="shortcut-hint">
-        按 Ctrl+Enter 快速提交
-      </div>
+      <div class="shortcut-hint">按 Ctrl+Enter 快速提交</div>
     </div>
   </n-modal>
 </template>

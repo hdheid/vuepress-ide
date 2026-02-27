@@ -19,9 +19,7 @@
       </span>
 
       <!-- 保存状态 -->
-      <span v-if="editorStore.isSaving" class="status-item saving">
-        保存中...
-      </span>
+      <span v-if="editorStore.isSaving" class="status-item saving"> 保存中... </span>
     </div>
 
     <div class="status-bar-right">

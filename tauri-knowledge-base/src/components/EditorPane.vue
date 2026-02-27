@@ -76,11 +76,7 @@
    * @param prefix - 前缀标记（如 `**`、`*`、`` ` ``）
    * @param suffix - 后缀标记（默认与 prefix 相同）
    */
-  const wrapSelection = (
-    editor: monaco.editor.ICodeEditor,
-    prefix: string,
-    suffix?: string
-  ) => {
+  const wrapSelection = (editor: monaco.editor.ICodeEditor, prefix: string, suffix?: string) => {
     const model = editor.getModel()
     const selection = editor.getSelection()
     if (!model || !selection) return
@@ -89,12 +85,14 @@
     const selectedText = model.getValueInRange(selection)
 
     // 检查选中文本是否已被相同标记包裹，如果是则移除（toggle 行为）
-    if (selectedText.startsWith(prefix) && selectedText.endsWith(sfx) && selectedText.length >= prefix.length + sfx.length) {
+    if (
+      selectedText.startsWith(prefix) &&
+      selectedText.endsWith(sfx) &&
+      selectedText.length >= prefix.length + sfx.length
+    ) {
       // 移除包裹标记
       const unwrapped = selectedText.slice(prefix.length, selectedText.length - sfx.length)
-      editor.executeEdits('markdown-shortcut', [
-        { range: selection, text: unwrapped },
-      ])
+      editor.executeEdits('markdown-shortcut', [{ range: selection, text: unwrapped }])
       return
     }
 
@@ -111,9 +109,7 @@
       const outerText = model.getValueInRange(outerRange)
       if (outerText === prefix + selectedText + sfx) {
         // 移除外侧标记
-        editor.executeEdits('markdown-shortcut', [
-          { range: outerRange, text: selectedText },
-        ])
+        editor.executeEdits('markdown-shortcut', [{ range: outerRange, text: selectedText }])
         return
       }
     }
@@ -148,10 +144,7 @@
    * @param editor - Monaco Editor 实例
    * @param linePrefix - 行首前缀（如 `# `、`- `、`> `）
    */
-  const toggleLinePrefix = (
-    editor: monaco.editor.ICodeEditor,
-    linePrefix: string
-  ) => {
+  const toggleLinePrefix = (editor: monaco.editor.ICodeEditor, linePrefix: string) => {
     const model = editor.getModel()
     const selection = editor.getSelection()
     if (!model || !selection) return
@@ -482,9 +475,19 @@
         title="撤销 (Ctrl+Z)"
         @click="triggerUndo"
       >
-        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <polyline points="1 4 1 10 7 10"/>
-          <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          width="14"
+          height="14"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <polyline points="1 4 1 10 7 10" />
+          <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" />
         </svg>
       </button>
 
@@ -495,9 +498,19 @@
         title="重做 (Ctrl+Y)"
         @click="triggerRedo"
       >
-        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <polyline points="23 4 23 10 17 10"/>
-          <path d="M20.49 15a9 9 0 1 1-2.13-9.36L23 10"/>
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          width="14"
+          height="14"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <polyline points="23 4 23 10 17 10" />
+          <path d="M20.49 15a9 9 0 1 1-2.13-9.36L23 10" />
         </svg>
       </button>
 
@@ -508,10 +521,20 @@
         :title="editorStore.isDirty ? '保存文件 (Ctrl+S)' : '没有需要保存的更改'"
         @click="editorStore.saveFile()"
       >
-        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/>
-          <polyline points="17 21 17 13 7 13 7 21"/>
-          <polyline points="7 3 7 8 15 8"/>
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          width="14"
+          height="14"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
+          <polyline points="17 21 17 13 7 13 7 21" />
+          <polyline points="7 3 7 8 15 8" />
         </svg>
       </button>
     </div>
@@ -579,7 +602,9 @@
     background: transparent;
     color: #616161;
     cursor: pointer;
-    transition: background-color 0.15s, color 0.15s;
+    transition:
+      background-color 0.15s,
+      color 0.15s;
     margin-left: 2px;
   }
 

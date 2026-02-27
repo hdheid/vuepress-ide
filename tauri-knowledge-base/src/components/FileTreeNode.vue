@@ -111,7 +111,12 @@
       </span>
 
       <!-- Git 状态指示器 -->
-      <span v-if="node.gitStatus" class="tree-node-git-status" :class="`git-status--${node.gitStatus}`" :title="gitStatusTitle">
+      <span
+        v-if="node.gitStatus"
+        class="tree-node-git-status"
+        :class="`git-status--${node.gitStatus}`"
+        :title="gitStatusTitle"
+      >
         {{ gitStatusChar }}
       </span>
     </div>
@@ -181,24 +186,36 @@
   /** Git 状态对应的单字符标识 */
   const gitStatusChar = computed(() => {
     switch (props.node.gitStatus) {
-      case 'modified': return 'M'
-      case 'staged': return 'S'
-      case 'untracked': return 'U'
-      case 'conflict': return 'C'
-      case 'ignored': return 'I'
-      default: return ''
+      case 'modified':
+        return 'M'
+      case 'staged':
+        return 'S'
+      case 'untracked':
+        return 'U'
+      case 'conflict':
+        return 'C'
+      case 'ignored':
+        return 'I'
+      default:
+        return ''
     }
   })
 
   /** Git 状态的中文提示文本 */
   const gitStatusTitle = computed(() => {
     switch (props.node.gitStatus) {
-      case 'modified': return '已修改'
-      case 'staged': return '已暂存'
-      case 'untracked': return '未跟踪'
-      case 'conflict': return '存在冲突'
-      case 'ignored': return '已忽略'
-      default: return ''
+      case 'modified':
+        return '已修改'
+      case 'staged':
+        return '已暂存'
+      case 'untracked':
+        return '未跟踪'
+      case 'conflict':
+        return '存在冲突'
+      case 'ignored':
+        return '已忽略'
+      default:
+        return ''
     }
   })
 

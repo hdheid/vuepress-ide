@@ -72,7 +72,7 @@ export const useGitStore = defineStore('git', () => {
 
   /** 是否正在执行任何操作 */
   const isBusy = computed(
-    () => isLoading.value || isCommitting.value || isPushing.value || isInitializing.value,
+    () => isLoading.value || isCommitting.value || isPushing.value || isInitializing.value
   )
 
   /** 是否存在合并冲突 */
