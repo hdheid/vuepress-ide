@@ -10,6 +10,8 @@ mod git;
 mod project;
 // PTY（伪终端）管理模块
 mod pty;
+// 应用配置管理模块
+mod config;
 // 布局约束模块（仅用于属性测试）
 mod layout;
 // 工具栏和状态栏模型模块（仅用于属性测试）
@@ -19,6 +21,7 @@ mod theme;
 
 use devserver::{start_dev_server, stop_dev_server, get_server_status, find_available_port, DevServerManager};
 use environment::{check_nodejs, get_nodejs_version, check_package_manager};
+use config::{load_app_config, save_app_config, validate_app_config, reset_app_config};
 use filesystem::{
     read_file, write_file, get_directory_tree,
     create_file, create_directory, rename_path, delete_path,
@@ -82,7 +85,12 @@ pub fn run() {
             start_dev_server,
             stop_dev_server,
             get_server_status,
-            find_available_port
+            find_available_port,
+            // 应用配置管理命令
+            load_app_config,
+            save_app_config,
+            validate_app_config,
+            reset_app_config
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

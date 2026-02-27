@@ -18,6 +18,10 @@
   import EditorPane from './components/EditorPane.vue'
   import PreviewPane from './components/PreviewPane.vue'
   import SplitDivider from './components/SplitDivider.vue'
+  import SettingsDialog from './components/SettingsDialog.vue'
+
+  // 使用配置 store
+  import { useConfigStore } from './stores/config'
 
   // 使用环境 store
   const environmentStore = useEnvironmentStore()
@@ -40,6 +44,9 @@
   // 使用主题 store
   const themeStore = useThemeStore()
 
+  // 使用配置 store
+  const configStore = useConfigStore()
+
   /**
    * 计算 Naive UI 的主题对象
    * 需求 8.4: 支持浅色和深色主题模式
@@ -54,6 +61,9 @@
 
   // 项目创建向导显示状态
   const showProjectWizard = ref(false)
+
+  // 设置对话框显示状态
+  const showSettingsDialog = ref(false)
 
   // 编辑器和预览面板的 DOM 引用（用于拖动时获取实际宽度）
   const editorMainRef = ref<HTMLElement | null>(null)
@@ -81,6 +91,11 @@
   // 处理创建项目事件
   const handleCreateProject = () => {
     showProjectWizard.value = true
+  }
+
+  // 处理打开设置事件
+  const handleOpenSettings = () => {
+    showSettingsDialog.value = true
   }
 
   // 处理项目创建成功
@@ -137,6 +152,7 @@
     checkEnvironment()
     layoutStore.initLayout()
     themeStore.initTheme()
+    configStore.loadConfig()
   })
 </script>
 
@@ -159,7 +175,7 @@
 
           <!-- 已打开项目时显示工具栏 + 编辑器布局 -->
           <template v-else>
-            <Toolbar />
+            <Toolbar @open-settings="handleOpenSettings" />
 
             <div class="editor-layout">
               <!-- 左侧文件树面板：固定宽度 -->
@@ -215,6 +231,12 @@
           :visible="showProjectWizard"
           @update:visible="showProjectWizard = $event"
           @project-created="handleProjectCreated"
+        />
+
+        <!-- 设置对话框 -->
+        <SettingsDialog
+          :visible="showSettingsDialog"
+          @update:visible="showSettingsDialog = $event"
         />
 
         <!-- 状态栏 -->

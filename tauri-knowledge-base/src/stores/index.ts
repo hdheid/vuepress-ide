@@ -22,3 +22,4 @@ export {
   DEFAULT_FILE_TREE_WIDTH,
 } from './layout.ts'
 export { useThemeStore, type ThemeMode } from './theme.ts'
+export { useConfigStore, type AppConfig, type ConfigValidation } from './config.ts'

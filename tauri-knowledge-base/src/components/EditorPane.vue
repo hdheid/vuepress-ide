@@ -13,11 +13,14 @@
   import { monaco } from '../monaco-env'
   import { useEditorStore } from '../stores/editor'
   import { useThemeStore } from '../stores/theme'
+  import { useConfigStore } from '../stores/config'
 
   // 编辑器 store
   const editorStore = useEditorStore()
   // 主题 store - 需求 8.5: 主题切换时同步编辑器主题
   const themeStore = useThemeStore()
+  // 配置 store - 需求 10.3: 编辑器字体大小和字体系列配置
+  const configStore = useConfigStore()
 
   // DOM 容器引用
   const editorContainer = ref<HTMLDivElement | null>(null)
@@ -27,6 +30,45 @@
 
   // 是否正在通过代码设置内容（防止循环触发 onChange）
   let isSettingContent = false
+
+  // ============================================================
+  // 自动保存定时器
+  // 需求 10.4: 允许用户配置自动保存间隔
+  // ============================================================
+
+  /** 自动保存定时器 ID */
+  let autoSaveTimer: ReturnType<typeof setTimeout> | null = null
+
+  /**
+   * 清除自动保存定时器
+   */
+  const clearAutoSaveTimer = () => {
+    if (autoSaveTimer !== null) {
+      clearTimeout(autoSaveTimer)
+      autoSaveTimer = null
+    }
+  }
+
+  /**
+   * 重置自动保存定时器
+   * 每次内容变化时调用，实现"停止输入后 N 秒自动保存"的防抖效果
+   */
+  const resetAutoSaveTimer = () => {
+    clearAutoSaveTimer()
+
+    const interval = configStore.config.autoSaveInterval
+    // interval 为 0 表示禁用自动保存
+    if (!interval || interval <= 0) return
+    // 没有打开文件或没有未保存修改时不启动定时器
+    if (!editorStore.hasFile || !editorStore.isDirty) return
+
+    autoSaveTimer = setTimeout(async () => {
+      // 再次检查是否仍有未保存修改（防止定时器触发时已手动保存）
+      if (editorStore.isDirty && editorStore.hasFile) {
+        await editorStore.saveFile()
+      }
+    }, interval * 1000)
+  }
 
   /**
    * 根据主题 store 的 resolvedTheme 获取 Monaco 编辑器主题名称
@@ -342,11 +384,13 @@
     if (!editorContainer.value) return
 
     // 创建编辑器实例
+    // 需求 10.3: 使用配置 store 中的字体大小和字体系列
     editorInstance = monaco.editor.create(editorContainer.value, {
       value: editorStore.content,
       language: 'markdown',
       theme: getMonacoTheme(),
-      fontSize: 14,
+      fontSize: configStore.config.editorFontSize || 14,
+      fontFamily: configStore.config.editorFontFamily || "Consolas, 'Courier New', monospace",
       lineNumbers: 'on',
       minimap: { enabled: true },
       wordWrap: 'on',
@@ -371,6 +415,8 @@
       editorStore.updateContent(value)
       // 内容变化后同步撤销/重做状态
       syncUndoRedoState()
+      // 需求 10.4: 内容变化后重置自动保存定时器（防抖）
+      resetAutoSaveTimer()
     })
 
     // 监听光标位置变化，更新 store 中的光标位置
@@ -434,14 +480,60 @@
     }
   )
 
+  /**
+   * 监听配置 store 中的字体设置变化，实时更新编辑器
+   * 需求 10.3: 允许用户配置编辑器字体大小和字体系列
+   *
+   * 当用户在设置对话框中修改字体大小或字体系列并保存后，
+   * 编辑器会立即应用新的字体配置
+   */
+  watch(
+    () => configStore.config.editorFontSize,
+    (newSize) => {
+      if (editorInstance && newSize) {
+        editorInstance.updateOptions({ fontSize: newSize })
+      }
+    }
+  )
+
+  watch(
+    () => configStore.config.editorFontFamily,
+    (newFamily) => {
+      if (editorInstance && newFamily) {
+        editorInstance.updateOptions({ fontFamily: newFamily })
+      }
+    }
+  )
+
+  /**
+   * 监听自动保存间隔配置变化
+   * 需求 10.4: 允许用户配置自动保存间隔
+   *
+   * 当用户修改自动保存间隔后，立即按新间隔重置定时器；
+   * 设为 0 时清除定时器（禁用自动保存）
+   */
+  watch(
+    () => configStore.config.autoSaveInterval,
+    (newInterval) => {
+      if (!newInterval || newInterval <= 0) {
+        // 禁用自动保存，清除定时器
+        clearAutoSaveTimer()
+      } else if (editorStore.isDirty) {
+        // 有未保存修改时，按新间隔重新启动定时器
+        resetAutoSaveTimer()
+      }
+    }
+  )
+
   // 组件挂载时初始化编辑器
   onMounted(async () => {
     await nextTick()
     initEditor()
   })
 
-  // 组件卸载前销毁编辑器
+  // 组件卸载前销毁编辑器并清理自动保存定时器
   onBeforeUnmount(() => {
+    clearAutoSaveTimer()
     editorInstance?.dispose()
     editorInstance = null
   })
