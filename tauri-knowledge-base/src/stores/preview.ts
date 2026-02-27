@@ -48,6 +48,8 @@ export const usePreviewStore = defineStore('preview', () => {
   const projectPath = ref<string | null>(null)
   /** 是否正在执行操作（启动/停止） */
   const isOperating = ref(false)
+  /** 当前预览路径（从 frontmatter permalink 解析而来） */
+  const currentPreviewPath = ref<string | null>(null)
 
   /** 事件监听取消函数列表 */
   let unlistenFns: UnlistenFn[] = []
@@ -66,6 +68,17 @@ export const usePreviewStore = defineStore('preview', () => {
   const isError = computed(() => serverState.value === 'error')
   /** 是否有可用的预览 URL */
   const hasPreviewUrl = computed(() => serverUrl.value !== null)
+
+  /**
+   * 完整的预览 URL（serverUrl + currentPreviewPath）
+   * PreviewPane 的 iframe 应使用此值作为 src
+   */
+  const previewUrl = computed(() => {
+    if (!serverUrl.value) return null
+    const base = serverUrl.value.replace(/\/$/, '')
+    const path = currentPreviewPath.value || '/'
+    return base + path
+  })
 
 
   // ============================================================
@@ -276,6 +289,16 @@ export const usePreviewStore = defineStore('preview', () => {
   }
 
   /**
+   * 导航预览到指定路径
+   * 将 permalink 路径拼接到 serverUrl 上，触发 iframe 跳转
+   *
+   * @param path - 目标路径，如 "/blog/be2rgtx2/"
+   */
+  const navigateTo = (path: string) => {
+    currentPreviewPath.value = path
+  }
+
+  /**
    * 重置所有状态
    * 在切换项目或关闭应用时调用
    *
@@ -299,6 +322,7 @@ export const usePreviewStore = defineStore('preview', () => {
     logs.value = []
     projectPath.value = null
     isOperating.value = false
+    currentPreviewPath.value = null
   }
 
   return {
@@ -311,18 +335,21 @@ export const usePreviewStore = defineStore('preview', () => {
     logs,
     projectPath,
     isOperating,
+    currentPreviewPath,
     // 计算属性
     isRunning,
     isStarting,
     isStopped,
     isError,
     hasPreviewUrl,
+    previewUrl,
     // 方法
     startServer,
     stopServer,
     restartServer,
     refreshStatus,
     clearLogs,
+    navigateTo,
     reset,
     setupListeners,
     cleanupListeners,

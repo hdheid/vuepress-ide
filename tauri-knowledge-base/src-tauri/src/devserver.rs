@@ -346,6 +346,9 @@ impl DevServerManager {
     /// 停止指定项目的开发服务器
     ///
     /// 终止服务器进程并清理资源
+    /// Windows 上使用 taskkill /T /F 杀掉整个进程树，
+    /// 确保 cmd.exe 启动的 node 子进程也被终止，端口被释放
+    ///
     /// 需求: 13.8 - 应用退出时自动终止服务器进程
     ///
     /// # 参数
@@ -353,8 +356,8 @@ impl DevServerManager {
     pub fn stop(&self, project_path: &str) -> Result<(), String> {
         let mut servers = self.servers.lock().unwrap();
         if let Some(mut server) = servers.remove(project_path) {
-            // 终止子进程
-            let _ = server.child.kill();
+            // 终止子进程及其整个进程树
+            kill_process_tree(server.pid);
             // 等待进程退出以回收资源
             let _ = server.child.wait();
             Ok(())
@@ -403,7 +406,7 @@ impl DevServerManager {
     pub fn stop_all(&self) {
         let mut servers = self.servers.lock().unwrap();
         for (_, mut server) in servers.drain() {
-            let _ = server.child.kill();
+            kill_process_tree(server.pid);
             let _ = server.child.wait();
         }
     }
@@ -420,6 +423,106 @@ impl Drop for DevServerManager {
 // ============================================================
 // 辅助函数
 // ============================================================
+
+/// 终止进程及其整个进程树
+///
+/// Windows 上 `cmd /C npm run ...` 会创建进程树：
+///   cmd.exe → npm.cmd → node.exe
+/// 直接 kill cmd.exe 不会终止 node 子进程，导致端口仍被占用。
+/// 使用 `taskkill /T /F /PID` 可以递归终止整个进程树。
+///
+/// 非 Windows 平台使用 kill -9 发送 SIGKILL 信号。
+fn kill_process_tree(pid: u32) {
+    if cfg!(target_os = "windows") {
+        // Windows: taskkill /T (终止进程树) /F (强制) /PID
+        let _ = Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    } else {
+        // Unix: 先尝试 kill 进程组，再 kill 单个进程
+        // 负 PID 表示发送信号给整个进程组
+        let _ = Command::new("kill")
+            .args(["-9", &format!("-{}", pid)])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        // 兜底：直接 kill 单个进程
+        let _ = Command::new("kill")
+            .args(["-9", &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+}
+
+/// 剥离 ANSI 转义序列
+///
+/// VuePress/Vite 的终端输出包含 ANSI 颜色码（如 `\x1b[32m`），
+/// 这些转义序列会导致 URL 提取失败或提取到乱码 URL。
+/// 此函数移除所有 ANSI 转义序列，返回纯文本。
+///
+/// 支持的转义序列格式：
+/// - CSI 序列: `\x1b[...m`（颜色、样式）
+/// - CSI 序列: `\x1b[...H`（光标定位）等
+/// - OSC 序列: `\x1b]...BEL` 或 `\x1b]...\x1b\\`
+fn strip_ansi_codes(input: &str) -> String {
+    let mut result = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' {
+            // 遇到 ESC 字符，跳过整个转义序列
+            match chars.peek() {
+                Some('[') => {
+                    // CSI 序列: ESC [ ... (参数字节 0x30-0x3F)* (中间字节 0x20-0x2F)* (最终字节 0x40-0x7E)
+                    chars.next(); // 消费 '['
+                    // 跳过参数字节和中间字节，直到遇到最终字节
+                    while let Some(&c) = chars.peek() {
+                        chars.next();
+                        // 最终字节范围: 0x40-0x7E (@ A-Z [ \ ] ^ _ ` a-z { | } ~)
+                        if ('@'..='~').contains(&c) {
+                            break;
+                        }
+                    }
+                }
+                Some(']') => {
+                    // OSC 序列: ESC ] ... (BEL 或 ST)
+                    chars.next(); // 消费 ']'
+                    while let Some(&c) = chars.peek() {
+                        if c == '\x07' {
+                            // BEL 终止
+                            chars.next();
+                            break;
+                        } else if c == '\x1b' {
+                            // ST 终止 (ESC \)
+                            chars.next();
+                            if chars.peek() == Some(&'\\') {
+                                chars.next();
+                            }
+                            break;
+                        }
+                        chars.next();
+                    }
+                }
+                Some('(' | ')' | '*' | '+') => {
+                    // 字符集选择序列: ESC ( B 等，跳过两个字符
+                    chars.next();
+                    chars.next();
+                }
+                _ => {
+                    // 其他单字符转义序列，跳过下一个字符
+                    chars.next();
+                }
+            }
+        } else {
+            result.push(ch);
+        }
+    }
+
+    result
+}
 
 /// 监控进程输出流（stdout 或 stderr）
 /// 逐行读取输出，发送日志事件到前端，并解析服务器 URL
@@ -442,8 +545,11 @@ fn monitor_output<R: std::io::Read>(
 
     for line in buf_reader.lines() {
         match line {
-            Ok(line) => {
-                // 发送日志事件到前端
+            Ok(raw_line) => {
+                // 剥离 ANSI 转义序列，避免乱码
+                let line = strip_ansi_codes(&raw_line);
+
+                // 发送日志事件到前端（发送清理后的文本）
                 let _ = app_handle.emit(
                     "devserver-log",
                     ServerLogPayload {
@@ -452,7 +558,7 @@ fn monitor_output<R: std::io::Read>(
                     },
                 );
 
-                // 尝试从输出中解析服务器 URL
+                // 尝试从清理后的输出中解析服务器 URL
                 if let Some(url) = extract_server_url(&line) {
                     let mut servers_lock = servers.lock().unwrap();
                     if let Some(server) = servers_lock.get_mut(project_key) {
@@ -880,6 +986,137 @@ mod tests {
 
             let url = result.unwrap();
             // 属性: 提取的 URL 应包含正确的端口
+            prop_assert!(
+                url.contains(&port.to_string()),
+                "提取的 URL '{}' 应包含端口 {}",
+                url,
+                port
+            );
+        }
+    }
+
+    // ============================================================
+    // ANSI 转义序列剥离测试
+    // ============================================================
+
+    /// 测试剥离 ANSI 颜色码 - Vite 典型输出
+    #[test]
+    fn test_strip_ansi_vite_output() {
+        // Vite 输出中常见的带颜色的 URL 行
+        let input = "\x1b[32m  ➜\x1b[39m  \x1b[1mLocal\x1b[22m:   \x1b[36mhttp://localhost:5173/\x1b[39m";
+        let stripped = strip_ansi_codes(input);
+        assert_eq!(stripped, "  ➜  Local:   http://localhost:5173/");
+    }
+
+    /// 测试剥离 ANSI 颜色码后 URL 提取正常
+    #[test]
+    fn test_extract_url_from_ansi_output() {
+        let input = "\x1b[32m  ➜\x1b[39m  \x1b[1mLocal\x1b[22m:   \x1b[36mhttp://localhost:8080/\x1b[39m";
+        let stripped = strip_ansi_codes(input);
+        let url = extract_server_url(&stripped);
+        assert_eq!(url, Some("http://localhost:8080".to_string()));
+    }
+
+    /// 测试无 ANSI 序列的文本不受影响
+    #[test]
+    fn test_strip_ansi_plain_text() {
+        let input = "  > Local: http://localhost:8080/";
+        let stripped = strip_ansi_codes(input);
+        assert_eq!(stripped, input);
+    }
+
+    /// 测试空字符串
+    #[test]
+    fn test_strip_ansi_empty() {
+        assert_eq!(strip_ansi_codes(""), "");
+    }
+
+    // 属性 17: 服务器切换原子性
+    // 验证需求: 13.10
+    //
+    // 属性：当从项目 A 切换到项目 B 时，DevServerManager 应保证：
+    // 1. 停止项目 A 的服务器后，项目 A 的状态变为 Stopped
+    // 2. 停止操作不影响其他项目的状态
+    // 3. 停止后可以为新项目启动服务器（状态查询不冲突）
+    // 4. 多次停止同一项目不会导致 panic（幂等性）
+    proptest! {
+        #[test]
+        fn property_server_switch_atomicity(
+            path_a in "[a-zA-Z][a-zA-Z0-9_]{1,20}",
+            path_b in "[a-zA-Z][a-zA-Z0-9_]{1,20}",
+            path_c in "[a-zA-Z][a-zA-Z0-9_]{1,20}"
+        ) {
+            let manager = DevServerManager::new();
+
+            // 属性 1: 初始状态下所有项目都是 Stopped
+            let status_a = manager.get_status(&path_a);
+            let status_b = manager.get_status(&path_b);
+            let status_c = manager.get_status(&path_c);
+            prop_assert_eq!(status_a.state, ServerState::Stopped);
+            prop_assert_eq!(status_b.state, ServerState::Stopped);
+            prop_assert_eq!(status_c.state, ServerState::Stopped);
+
+            // 属性 2: 停止不存在的服务器返回错误，但不影响其他项目
+            let stop_a = manager.stop(&path_a);
+            prop_assert!(stop_a.is_err(), "停止未启动的项目 A 应返回错误");
+
+            // 停止 A 后，B 和 C 的状态不受影响
+            let status_b_after = manager.get_status(&path_b);
+            let status_c_after = manager.get_status(&path_c);
+            prop_assert_eq!(status_b_after.state, ServerState::Stopped,
+                "停止项目 A 不应影响项目 B 的状态");
+            prop_assert_eq!(status_c_after.state, ServerState::Stopped,
+                "停止项目 A 不应影响项目 C 的状态");
+
+            // 属性 3: 多次停止同一项目不会 panic（幂等性）
+            let stop_a_again = manager.stop(&path_a);
+            prop_assert!(stop_a_again.is_err(), "重复停止应返回错误而非 panic");
+
+            // 属性 4: stop_all 后所有项目状态一致为 Stopped
+            manager.stop_all();
+            let final_a = manager.get_status(&path_a);
+            let final_b = manager.get_status(&path_b);
+            let final_c = manager.get_status(&path_c);
+            prop_assert_eq!(final_a.state, ServerState::Stopped);
+            prop_assert_eq!(final_b.state, ServerState::Stopped);
+            prop_assert_eq!(final_c.state, ServerState::Stopped);
+
+            // 属性 5: stop_all 后管理器仍可正常使用（不会进入无效状态）
+            let status_after_reset = manager.get_status(&path_a);
+            prop_assert!(!status_after_reset.running,
+                "stop_all 后管理器应仍可正常查询状态");
+        }
+    }
+
+    // 属性: strip_ansi_codes 对任意输入不应 panic，且结果不包含 ESC 字符
+    proptest! {
+        #[test]
+        fn property_strip_ansi_no_panic_no_esc(input in ".*") {
+            let result = strip_ansi_codes(&input);
+            // 剥离后不应包含 ESC 字符
+            prop_assert!(
+                !result.contains('\x1b'),
+                "剥离后的文本不应包含 ESC 字符"
+            );
+        }
+    }
+
+    // 属性: 包含 ANSI 序列的 localhost URL 行，剥离后应能正确提取 URL
+    proptest! {
+        #[test]
+        fn property_extract_url_from_ansi_line(
+            port in 1024u16..65535u16
+        ) {
+            // 模拟 Vite 的典型带颜色输出
+            let ansi_line = format!(
+                "\x1b[32m  ➜\x1b[39m  \x1b[1mLocal\x1b[22m:   \x1b[36mhttp://localhost:{}/\x1b[39m",
+                port
+            );
+            let stripped = strip_ansi_codes(&ansi_line);
+            let result = extract_server_url(&stripped);
+
+            prop_assert!(result.is_some(), "应该能从剥离 ANSI 后的行中提取 URL");
+            let url = result.unwrap();
             prop_assert!(
                 url.contains(&port.to_string()),
                 "提取的 URL '{}' 应包含端口 {}",

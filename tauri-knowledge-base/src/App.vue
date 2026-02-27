@@ -5,6 +5,8 @@
   import { useProjectStore } from './stores/project'
   import { useEditorStore } from './stores/editor'
   import { useFileSystemStore } from './stores/filesystem'
+  import { usePreviewStore } from './stores/preview'
+  import { extractPermalink } from './utils/frontmatter'
   import NodejsNotInstalledDialog from './components/NodejsNotInstalledDialog.vue'
   import WelcomeScreen from './components/WelcomeScreen.vue'
   import ProjectWizard from './components/ProjectWizard.vue'
@@ -12,6 +14,7 @@
   import Toolbar from './components/Toolbar.vue'
   import FileTree from './components/FileTree.vue'
   import EditorPane from './components/EditorPane.vue'
+  import PreviewPane from './components/PreviewPane.vue'
 
   // 使用环境 store
   const environmentStore = useEnvironmentStore()
@@ -24,6 +27,9 @@
 
   // 使用文件系统 store
   const fileSystemStore = useFileSystemStore()
+
+  // 使用预览 store
+  const previewStore = usePreviewStore()
 
   // 对话框显示状态
   const showNodejsDialog = ref(false)
@@ -66,6 +72,7 @@
   /**
    * 处理文件树中选择文件
    * 读取文件内容并加载到编辑器 store
+   * 如果是 Markdown 文件且包含 permalink，自动导航预览面板
    */
   const handleSelectFile = async (path: string) => {
     try {
@@ -83,6 +90,14 @@
         },
         content
       )
+
+      // 解析 frontmatter 中的 permalink，自动导航预览面板
+      if (name.endsWith('.md') || name.endsWith('.markdown')) {
+        const permalink = extractPermalink(content)
+        if (permalink) {
+          previewStore.navigateTo(permalink)
+        }
+      }
     } catch (err) {
       console.error('打开文件失败:', err)
     }
@@ -129,6 +144,11 @@
                   <p style="color: #999">从左侧文件树中选择一个文件开始编辑</p>
                 </div>
               </div>
+
+              <!-- 右侧预览窗格 -->
+              <aside class="preview-panel">
+                <PreviewPane />
+              </aside>
             </div>
           </template>
         </main>
@@ -189,6 +209,17 @@
     overflow: hidden;
   }
 
+  /* 右侧预览面板 */
+  .preview-panel {
+    width: 50%;
+    min-width: 300px;
+    max-width: 70%;
+    border-left: 1px solid #e8e8e8;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
   /* 编辑器空状态 */
   .editor-empty {
     flex: 1;
@@ -202,6 +233,10 @@
   @media (prefers-color-scheme: dark) {
     .file-tree-panel {
       border-right-color: #404040;
+    }
+
+    .preview-panel {
+      border-left-color: #404040;
     }
   }
 </style>
