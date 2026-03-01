@@ -8,6 +8,7 @@
   import { usePreviewStore } from './stores/preview'
   import { useLayoutStore } from './stores/layout'
   import { useThemeStore } from './stores/theme'
+  import { useLoadingStore } from './stores/loading'
   import { extractPermalink } from './utils/frontmatter'
   import NodejsNotInstalledDialog from './components/NodejsNotInstalledDialog.vue'
   import WelcomeScreen from './components/WelcomeScreen.vue'
@@ -20,6 +21,7 @@
   import SplitDivider from './components/SplitDivider.vue'
   import SettingsDialog from './components/SettingsDialog.vue'
   import ConfigManager from './components/ConfigManager.vue'
+  import LoadingIndicator from './components/LoadingIndicator.vue'
 
   // 使用配置 store
   import { useConfigStore } from './stores/config'
@@ -47,6 +49,9 @@
 
   // 使用配置 store
   const configStore = useConfigStore()
+
+  // 使用加载状态 store
+  const loadingStore = useLoadingStore()
 
   /**
    * 计算 Naive UI 的主题对象
@@ -252,6 +257,14 @@
 
         <!-- 状态栏 -->
         <StatusBar />
+
+        <!-- 全局加载指示器 -->
+        <!-- 需求 8.6: 在执行长时间操作时显示加载指示器 -->
+        <LoadingIndicator
+          :visible="loadingStore.isLoading"
+          :message="loadingStore.currentMessage"
+          fullscreen
+        />
       </div>
     </n-message-provider>
   </n-dialog-provider>

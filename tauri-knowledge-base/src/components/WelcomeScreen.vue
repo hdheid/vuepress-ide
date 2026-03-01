@@ -141,6 +141,7 @@
   } from 'naive-ui'
   import { open } from '@tauri-apps/plugin-dialog'
   import { useProjectStore } from '../stores/project'
+  import { useLoadingStore } from '../stores/loading'
 
   // 使用消息提示
   const message = useMessage()
@@ -150,6 +151,9 @@
 
   // 使用项目 store
   const projectStore = useProjectStore()
+
+  // 使用加载状态 store
+  const loadingStore = useLoadingStore()
 
   // 加载状态
   const isLoading = ref(false)
@@ -175,8 +179,11 @@
    * 处理打开现有项目
    * 使用 Tauri 文件夹选择对话框让用户选择项目目录，
    * 然后验证是否为有效的 VuePress 项目
+   * 
+   * 需求 8.6: 在执行长时间操作时显示加载指示器
    */
   const handleOpenProject = async () => {
+    const taskId = loadingStore.startLoading('正在打开项目...')
     try {
       isLoading.value = true
 
@@ -242,6 +249,7 @@
       console.error('打开项目失败:', err)
     } finally {
       isLoading.value = false
+      loadingStore.stopLoading(taskId)
     }
   }
 
@@ -249,8 +257,11 @@
    * 处理打开最近的项目
    * 验证项目是否仍然有效，如果无效则提示用户
    * @param path 项目路径
+   * 
+   * 需求 8.6: 在执行长时间操作时显示加载指示器
    */
   const handleOpenRecentProject = async (path: string) => {
+    const taskId = loadingStore.startLoading('正在打开项目...')
     try {
       isLoading.value = true
 
@@ -298,6 +309,7 @@
       console.error('打开最近项目失败:', err)
     } finally {
       isLoading.value = false
+      loadingStore.stopLoading(taskId)
     }
   }
 

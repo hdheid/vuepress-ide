@@ -561,5 +561,112 @@ mod tests {
                 }
             }
         }
+
+        /// 属性 33: 自动保存间隔准确性
+        /// 验证需求: 10.5
+        ///
+        /// 自动保存间隔的验证规则：
+        /// - 0 表示禁用自动保存，是合法值
+        /// - 1-60 秒是合法的自动保存间隔
+        /// - 大于 60 的值不合法，应产生验证错误
+        /// 该属性确保配置层面对自动保存间隔的约束正确，
+        /// 从而保证前端定时器使用的间隔值始终在合理范围内
+        proptest! {
+            #[test]
+            fn prop_auto_save_interval_accuracy(
+                interval in 0u32..=200
+            ) {
+                let mut config = AppConfig::default();
+                config.auto_save_interval = interval;
+                let result = config.validate();
+
+                if interval <= 60 {
+                    // 0（禁用）和 1-60（有效间隔）都不应产生自动保存相关的错误
+                    prop_assert!(
+                        !result.errors.iter().any(|e| e.contains("自动保存")),
+                        "合法的自动保存间隔 {} 不应产生错误",
+                        interval
+                    );
+                } else {
+                    // 大于 60 的值应产生验证错误
+                    prop_assert!(
+                        result.errors.iter().any(|e| e.contains("自动保存")),
+                        "非法的自动保存间隔 {} 应产生错误",
+                        interval
+                    );
+                    // 验证错误信息包含当前值，方便用户定位问题
+                    prop_assert!(
+                        result.errors.iter().any(|e| e.contains(&interval.to_string())),
+                        "错误信息应包含当前非法值 {}",
+                        interval
+                    );
+                }
+            }
+        }
+
+        /// 属性 33 补充: 自动保存间隔持久化准确性
+        /// 验证需求: 10.5
+        ///
+        /// 合法的自动保存间隔值经过保存和加载后应保持不变，
+        /// 确保用户配置的间隔不会在持久化过程中丢失或变形
+        proptest! {
+            #[test]
+            fn prop_auto_save_interval_roundtrip(
+                interval in prop::sample::select(vec![0u32, 1, 2, 5, 10, 15, 20, 30, 45, 60])
+            ) {
+                let temp_dir = create_temp_dir();
+                let path = temp_config_path(&temp_dir);
+
+                let mut config = AppConfig::default();
+                config.auto_save_interval = interval;
+
+                // 保存配置
+                save_config_to(&path, &config).unwrap();
+
+                // 重新加载配置
+                let loaded = load_config_from(&path).unwrap();
+
+                // 自动保存间隔应完全一致
+                prop_assert_eq!(
+                    loaded.auto_save_interval,
+                    interval,
+                    "自动保存间隔 {} 在持久化后应保持不变",
+                    interval
+                );
+            }
+        }
+
+        /// 属性 33 补充: 自动保存禁用状态的独立性
+        /// 验证需求: 10.5
+        ///
+        /// 自动保存间隔为 0（禁用）时，不应影响其他配置项的验证结果；
+        /// 自动保存间隔为有效值时，也不应影响其他配置项的验证结果
+        proptest! {
+            #[test]
+            fn prop_auto_save_interval_isolation(
+                interval in prop::sample::select(vec![0u32, 1, 30, 60]),
+                font_size in 10u32..=30,
+                theme in prop::sample::select(vec!["light", "dark", "auto"]),
+            ) {
+                // 构造一个除了自动保存间隔外其他字段都合法的配置
+                let mut config = AppConfig::default();
+                config.auto_save_interval = interval;
+                config.editor_font_size = font_size;
+                config.theme = theme.to_string();
+
+                let result = config.validate();
+
+                // 所有字段都合法时，整体验证应通过
+                prop_assert!(
+                    result.is_valid,
+                    "合法配置（自动保存间隔={}，字体大小={}，主题={}）应通过验证",
+                    interval, font_size, theme
+                );
+                prop_assert!(
+                    result.errors.is_empty(),
+                    "合法配置不应有任何验证错误"
+                );
+            }
+        }
     }
 }

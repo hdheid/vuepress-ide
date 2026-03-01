@@ -23,3 +23,4 @@ export {
 } from './layout.ts'
 export { useThemeStore, type ThemeMode } from './theme.ts'
 export { useConfigStore, type AppConfig, type ConfigValidation } from './config.ts'
+export { useLoadingStore, type LoadingTask } from './loading.ts'
