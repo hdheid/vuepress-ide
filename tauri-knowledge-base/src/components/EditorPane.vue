@@ -554,6 +554,14 @@
   })
 
   /**
+   * 重试保存文件
+   * 需求 11.2: 写入失败时提供重试选项
+   */
+  const handleRetrySave = async () => {
+    await editorStore.saveFile()
+  }
+
+  /**
    * 暴露方法供父组件调用
    */
   defineExpose({
@@ -652,6 +660,57 @@
       </button>
     </div>
 
+    <!--
+      需求 11.2: 保存失败错误横幅
+      写入失败时显示错误信息，编辑器内容保持不变
+      提供重试和关闭按钮
+    -->
+    <div v-if="editorStore.saveError" class="error-banner error-banner--save" role="alert">
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        width="14"
+        height="14"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        class="error-icon"
+      >
+        <circle cx="12" cy="12" r="10" />
+        <line x1="12" y1="8" x2="12" y2="12" />
+        <line x1="12" y1="16" x2="12.01" y2="16" />
+      </svg>
+      <span class="error-text">保存失败: {{ editorStore.saveError }}</span>
+      <button class="error-action-btn" title="重试保存" @click="handleRetrySave">重试</button>
+      <button class="error-close-btn" title="关闭提示" @click="editorStore.clearSaveError()">✕</button>
+    </div>
+
+    <!--
+      需求 11.1: 文件读取失败错误横幅
+      读取失败时显示错误信息
+    -->
+    <div v-if="editorStore.loadError && !editorStore.hasFile" class="error-banner error-banner--load" role="alert">
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        width="14"
+        height="14"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        class="error-icon"
+      >
+        <circle cx="12" cy="12" r="10" />
+        <line x1="12" y1="8" x2="12" y2="12" />
+        <line x1="12" y1="16" x2="12.01" y2="16" />
+      </svg>
+      <span class="error-text">打开文件失败: {{ editorStore.loadError }}</span>
+    </div>
+
     <!-- 编辑器容器 -->
     <div ref="editorContainer" class="editor-container" role="region" aria-label="代码编辑器" />
   </div>
@@ -734,5 +793,89 @@
   .editor-container {
     flex: 1;
     min-height: 0;
+  }
+
+  /* ============================================================
+   * 错误横幅样式
+   * 需求 11.1: 文件读取失败时显示错误消息
+   * 需求 11.2: 文件写入失败时显示错误消息并保护编辑器内容
+   * ============================================================ */
+
+  /* 错误横幅基础样式 */
+  .error-banner {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px;
+    font-size: 12px;
+    line-height: 1.4;
+    flex-shrink: 0;
+  }
+
+  /* 保存失败横幅 - 红色警告 */
+  .error-banner--save {
+    background-color: var(--error-banner-bg, #fff0f0);
+    border-bottom: 1px solid var(--error-banner-border, #ffd0d0);
+    color: var(--error-banner-text, #c04040);
+  }
+
+  /* 加载失败横幅 - 橙色警告 */
+  .error-banner--load {
+    background-color: var(--warn-banner-bg, #fff8f0);
+    border-bottom: 1px solid var(--warn-banner-border, #ffe0c0);
+    color: var(--warn-banner-text, #a06020);
+  }
+
+  /* 错误图标 */
+  .error-icon {
+    flex-shrink: 0;
+  }
+
+  /* 错误文本 */
+  .error-text {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* 错误操作按钮（重试） */
+  .error-action-btn {
+    flex-shrink: 0;
+    padding: 2px 10px;
+    border: 1px solid rgba(240, 160, 160, 0.3);
+    border-radius: 3px;
+    background: transparent;
+    color: inherit;
+    font-size: 11px;
+    cursor: pointer;
+    transition: background-color 0.15s;
+  }
+
+  .error-action-btn:hover {
+    background-color: rgba(255, 255, 255, 0.1);
+  }
+
+  /* 错误关闭按钮 */
+  .error-close-btn {
+    flex-shrink: 0;
+    width: 20px;
+    height: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    border-radius: 3px;
+    background: transparent;
+    color: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    opacity: 0.7;
+    transition: opacity 0.15s, background-color 0.15s;
+  }
+
+  .error-close-btn:hover {
+    opacity: 1;
+    background-color: rgba(255, 255, 255, 0.1);
   }
 </style>

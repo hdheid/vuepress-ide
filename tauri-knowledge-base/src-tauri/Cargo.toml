@@ -35,6 +35,12 @@ notify-debouncer-mini = "0.5"
 git2 = "0.19"
 # 正则表达式：用于解析 VuePress 配置文件
 regex = "1"
+# 日志框架：用于错误日志记录
+log = "0.4"
+# 简单日志实现：将日志写入文件
+simplelog = "0.12"
+# 时间处理：用于日志文件名和备份文件名中的时间戳
+chrono = "0.4"
 
 [dev-dependencies]
 proptest = "1"

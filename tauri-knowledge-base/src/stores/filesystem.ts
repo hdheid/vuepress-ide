@@ -12,6 +12,8 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { FileService, type TreeNode, type FileChangeEvent } from '../services/filesystem'
+import { BackupService } from '../services/backup'
+import { ErrorLogService } from '../services/error-log'
 import type { UnlistenFn } from '@tauri-apps/api/event'
 
 // 导出类型供外部使用
@@ -123,6 +125,7 @@ export const useFileSystemStore = defineStore('filesystem', () => {
 
   /**
    * 读取文件内容
+   * 需求 11.1: 读取失败时记录详细错误信息
    *
    * @param path - 文件路径
    * @returns 文件内容字符串
@@ -133,12 +136,15 @@ export const useFileSystemStore = defineStore('filesystem', () => {
     } catch (err) {
       const msg = err instanceof Error ? err.message : '读取文件失败'
       error.value = msg
+      // 需求 11.1: 记录详细错误信息
+      await ErrorLogService.error('filesystem', `读取文件失败: ${path}`, msg)
       throw err
     }
   }
 
   /**
    * 保存文件内容
+   * 需求 11.2: 写入失败时保留编辑器中的内容
    *
    * @param path - 文件路径
    * @param content - 文件内容
@@ -149,6 +155,8 @@ export const useFileSystemStore = defineStore('filesystem', () => {
     } catch (err) {
       const msg = err instanceof Error ? err.message : '保存文件失败'
       error.value = msg
+      // 需求 11.1: 记录详细错误信息
+      await ErrorLogService.error('filesystem', `写入文件失败: ${path}`, msg)
       throw err
     }
   }
@@ -211,11 +219,22 @@ export const useFileSystemStore = defineStore('filesystem', () => {
 
   /**
    * 删除文件或目录并刷新文件树
+   * 需求 11.6: 在执行破坏性操作前创建备份
    *
    * @param path - 要删除的路径
    */
   const deletePath = async (path: string) => {
     try {
+      // 需求 11.6: 删除前创建备份
+      try {
+        await BackupService.createBackup(path)
+      } catch (backupErr) {
+        // 备份失败不阻止删除，但记录警告
+        const msg = backupErr instanceof Error ? backupErr.message : '备份失败'
+        await ErrorLogService.warn('filesystem', `删除前备份失败: ${path}`, msg)
+        console.warn('删除前备份失败:', backupErr)
+      }
+
       await FileService.deletePath(path)
       // 如果删除的是当前选中的节点，清除选中状态
       if (selectedNodePath.value === path) {
@@ -226,6 +245,7 @@ export const useFileSystemStore = defineStore('filesystem', () => {
     } catch (err) {
       const msg = err instanceof Error ? err.message : '删除失败'
       error.value = msg
+      await ErrorLogService.error('filesystem', `删除失败: ${path}`, msg)
       throw err
     }
   }

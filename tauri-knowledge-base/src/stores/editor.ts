@@ -14,6 +14,8 @@ import { defineStore } from 'pinia'
 import { ref, computed, watch } from 'vue'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { FileService } from '../services/filesystem'
+import { ErrorLogService } from '../services/error-log'
+import { RecoveryService } from '../services/recovery'
 
 // 文件信息接口
 export interface FileInfo {
@@ -69,6 +71,8 @@ export const useEditorStore = defineStore('editor', () => {
   const isSaving = ref(false)
   /** 保存错误信息 */
   const saveError = ref<string | null>(null)
+  /** 文件加载错误信息 */
+  const loadError = ref<string | null>(null)
   /** 撤销/重做状态（由 Monaco Editor 实例同步） */
   const undoRedoState = ref<UndoRedoState>({ canUndo: false, canRedo: false })
 
@@ -128,9 +132,48 @@ export const useEditorStore = defineStore('editor', () => {
     originalContent.value = fileContent
     isDirty.value = false
     saveError.value = null
+    loadError.value = null
     // 重置撤销/重做状态（新文件加载后由 Monaco 重新同步）
     undoRedoState.value = { canUndo: false, canRedo: false }
     updateStats()
+  }
+
+  /**
+   * 从磁盘打开文件到编辑器
+   * 封装文件读取和加载流程，统一处理错误
+   *
+   * 需求 11.1: 文件读取失败时显示错误消息并记录详细错误信息
+   * 需求 11.2: 保护编辑器中已有的内容不被覆盖
+   *
+   * @param path - 文件的完整路径
+   * @returns 是否成功打开文件
+   */
+  const openFile = async (path: string): Promise<boolean> => {
+    loadError.value = null
+
+    try {
+      const fileContent = await FileService.readFile(path)
+      const separator = path.includes('\\') ? '\\' : '/'
+      const name = path.split(separator).pop() || ''
+      loadFile(
+        {
+          path,
+          name,
+          type: 'file',
+          size: fileContent.length,
+          modified: Date.now(),
+        },
+        fileContent,
+      )
+      return true
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '读取文件失败'
+      loadError.value = msg
+      // 需求 11.1: 记录详细错误信息到日志
+      await ErrorLogService.error('editor', `打开文件失败: ${path}`, msg)
+      // 需求 11.2: 不清除编辑器中已有的内容
+      return false
+    }
   }
 
   /**
@@ -179,6 +222,8 @@ export const useEditorStore = defineStore('editor', () => {
    * 调用后端 write_file 命令将编辑器内容写入文件
    *
    * 需求 2.3: 使用快捷键保存当前文件到磁盘
+   * 需求 11.1: 写入失败时记录详细错误信息
+   * 需求 11.2: 写入失败时保留编辑器中的内容
    *
    * @returns 保存是否成功
    */
@@ -194,15 +239,33 @@ export const useEditorStore = defineStore('editor', () => {
       // 保存成功后，更新原始内容为当前内容
       originalContent.value = content.value
       isDirty.value = false
+      // 保存成功后清除恢复数据和错误状态
+      loadError.value = null
+      await RecoveryService.clearRecoveryData()
       return true
     } catch (err) {
       const msg = err instanceof Error ? err.message : '保存文件失败'
       saveError.value = msg
+      // 需求 11.1: 记录详细错误信息到日志
+      await ErrorLogService.error(
+        'editor',
+        `保存文件失败: ${currentFile.value.path}`,
+        msg,
+      )
       console.error('保存文件失败:', err)
+      // 需求 11.2: 写入失败时保留编辑器中的内容（不清除 content）
       return false
     } finally {
       isSaving.value = false
     }
+  }
+
+  /**
+   * 清除保存错误状态
+   * 用于用户关闭错误提示后调用
+   */
+  const clearSaveError = () => {
+    saveError.value = null
   }
 
   /**
@@ -227,6 +290,7 @@ export const useEditorStore = defineStore('editor', () => {
     wordCount.value = 0
     charCount.value = 0
     saveError.value = null
+    loadError.value = null
     undoRedoState.value = { canUndo: false, canRedo: false }
   }
 
@@ -243,6 +307,65 @@ export const useEditorStore = defineStore('editor', () => {
     wordCount.value = words.length
   }
 
+  /**
+   * 保存恢复快照
+   * 将当前编辑器内容保存到恢复文件，用于崩溃后恢复
+   *
+   * 需求 11.3: 应用崩溃时在重启时恢复未保存的编辑器内容
+   */
+  const saveRecoverySnapshot = async () => {
+    if (!currentFile.value || !isDirty.value) return
+    try {
+      await RecoveryService.saveRecoveryData(
+        currentFile.value.path,
+        currentFile.value.name,
+        content.value,
+      )
+    } catch (err) {
+      console.warn('保存恢复快照失败:', err)
+    }
+  }
+
+  /**
+   * 检查并加载恢复数据
+   * 在应用启动时调用，检查是否有上次崩溃时未保存的内容
+   *
+   * 需求 11.3: 应用崩溃时在重启时恢复未保存的编辑器内容
+   *
+   * @returns 恢复数据或 null
+   */
+  const checkRecovery = async () => {
+    try {
+      const data = await RecoveryService.loadRecoveryData()
+      return data
+    } catch (err) {
+      console.warn('检查恢复数据失败:', err)
+      return null
+    }
+  }
+
+  /**
+   * 应用恢复数据到编辑器
+   * 用户确认恢复后调用
+   *
+   * @param recoveryData - 恢复数据
+   */
+  const applyRecovery = (recoveryData: { filePath: string; fileName: string; content: string }) => {
+    currentFile.value = {
+      path: recoveryData.filePath,
+      name: recoveryData.fileName,
+      type: 'file',
+      size: recoveryData.content.length,
+      modified: Date.now(),
+    }
+    content.value = recoveryData.content
+    // 从磁盘读取原始内容来判断是否有差异
+    originalContent.value = '' // 标记为有修改
+    isDirty.value = true
+    saveError.value = null
+    updateStats()
+  }
+
   return {
     // 状态
     currentFile,
@@ -254,6 +377,7 @@ export const useEditorStore = defineStore('editor', () => {
     charCount,
     isSaving,
     saveError,
+    loadError,
     undoRedoState,
     // 计算属性
     hasFile,
@@ -263,12 +387,17 @@ export const useEditorStore = defineStore('editor', () => {
     windowTitle,
     // 方法
     loadFile,
+    openFile,
     updateContent,
     updateUndoRedoState,
     setCursorPosition,
     saveFile,
+    clearSaveError,
     markAsSaved,
     closeFile,
     updateStats,
+    saveRecoverySnapshot,
+    checkRecovery,
+    applyRecovery,
   }
 })

@@ -1,0 +1,215 @@
+/// 文件备份模块
+///
+/// 在执行破坏性操作（如删除）前创建文件备份
+/// 备份存储在系统数据目录下的 backups 子目录中
+///
+/// 需求: 11.6
+
+use chrono::Local;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// 备份记录
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupRecord {
+    /// 原始文件路径
+    pub original_path: String,
+    /// 备份文件路径
+    pub backup_path: String,
+    /// 备份时间（ISO 8601）
+    pub created_at: String,
+    /// 文件大小（字节）
+    pub size: u64,
+}
+
+/// 最大备份保留数量
+const MAX_BACKUPS: usize = 50;
+
+/// 获取备份目录路径
+fn get_backup_dir() -> Result<PathBuf, String> {
+    let data_dir = dirs::data_dir()
+        .ok_or_else(|| "无法获取系统数据目录".to_string())?;
+    Ok(data_dir.join("tauri-knowledge-base").join("backups"))
+}
+
+/// 为文件创建备份
+///
+/// 将文件复制到备份目录，文件名包含时间戳以避免冲突
+///
+/// # 参数
+/// - `path`: 要备份的文件路径
+///
+/// # 返回
+/// 成功返回备份记录，失败返回错误信息
+fn create_backup_internal(path: &str) -> Result<BackupRecord, String> {
+    let source = Path::new(path);
+    if !source.exists() {
+        return Err(format!("文件不存在，无法备份: {}", path));
+    }
+
+    let backup_dir = get_backup_dir()?;
+    fs::create_dir_all(&backup_dir)
+        .map_err(|e| format!("创建备份目录失败: {}", e))?;
+
+    // 生成备份文件名：原始文件名_时间戳.扩展名
+    let file_name = source
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "unknown".to_string());
+
+    let timestamp = Local::now().format("%Y%m%d_%H%M%S_%3f").to_string();
+    let backup_name = format!("{}_{}", timestamp, file_name);
+    let backup_path = backup_dir.join(&backup_name);
+
+    // 获取文件大小
+    let metadata = fs::metadata(source)
+        .map_err(|e| format!("读取文件元数据失败: {}", e))?;
+
+    // 如果是目录，使用递归复制
+    if source.is_dir() {
+        copy_dir_recursive(source, &backup_path)?;
+    } else {
+        fs::copy(source, &backup_path)
+            .map_err(|e| format!("备份文件失败: {}", e))?;
+    }
+
+    // 清理旧备份
+    cleanup_old_backups(&backup_dir)?;
+
+    Ok(BackupRecord {
+        original_path: path.to_string(),
+        backup_path: backup_path.to_string_lossy().to_string(),
+        created_at: Local::now().format("%Y-%m-%dT%H:%M:%S").to_string(),
+        size: metadata.len(),
+    })
+}
+
+/// 递归复制目录
+fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+    fs::create_dir_all(dst)
+        .map_err(|e| format!("创建备份目录失败: {}", e))?;
+
+    let entries = fs::read_dir(src)
+        .map_err(|e| format!("读取目录失败: {}", e))?;
+
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("读取目录项失败: {}", e))?;
+        let src_path = entry.path();
+        let dst_path = dst.join(entry.file_name());
+
+        if src_path.is_dir() {
+            copy_dir_recursive(&src_path, &dst_path)?;
+        } else {
+            fs::copy(&src_path, &dst_path)
+                .map_err(|e| format!("复制文件失败: {}", e))?;
+        }
+    }
+
+    Ok(())
+}
+
+/// 清理旧备份，保留最新的 MAX_BACKUPS 个
+fn cleanup_old_backups(backup_dir: &Path) -> Result<(), String> {
+    let mut entries: Vec<_> = fs::read_dir(backup_dir)
+        .map_err(|e| format!("读取备份目录失败: {}", e))?
+        .filter_map(|e| e.ok())
+        .collect();
+
+    if entries.len() <= MAX_BACKUPS {
+        return Ok(());
+    }
+
+    // 按修改时间排序（最新的在前）
+    entries.sort_by(|a, b| {
+        let a_time = a.metadata().and_then(|m| m.modified()).ok();
+        let b_time = b.metadata().and_then(|m| m.modified()).ok();
+        b_time.cmp(&a_time)
+    });
+
+    // 删除超出限制的旧备份
+    for entry in entries.iter().skip(MAX_BACKUPS) {
+        let path = entry.path();
+        if path.is_dir() {
+            let _ = fs::remove_dir_all(&path);
+        } else {
+            let _ = fs::remove_file(&path);
+        }
+    }
+
+    Ok(())
+}
+
+// ============================================================
+// Tauri 命令
+// ============================================================
+
+/// 在执行破坏性操作前创建文件备份
+///
+/// # 参数
+/// - `path`: 要备份的文件或目录路径
+///
+/// # 返回
+/// 成功返回备份记录，失败返回错误信息
+///
+/// # 需求
+/// - 11.6: 创建文件备份在执行破坏性操作之前
+#[tauri::command]
+pub async fn create_backup(path: String) -> Result<BackupRecord, String> {
+    create_backup_internal(&path)
+}
+
+// ============================================================
+// 测试
+// ============================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    fn create_temp_dir() -> TempDir {
+        tempfile::tempdir().expect("创建临时目录失败")
+    }
+
+    #[test]
+    fn test_backup_file() {
+        let temp_dir = create_temp_dir();
+        let file_path = temp_dir.path().join("test.md");
+        fs::write(&file_path, "# 测试内容").unwrap();
+
+        let result = create_backup_internal(&file_path.to_string_lossy());
+        assert!(result.is_ok());
+
+        let record = result.unwrap();
+        assert!(Path::new(&record.backup_path).exists());
+        // 验证备份内容一致
+        let backup_content = fs::read_to_string(&record.backup_path).unwrap();
+        assert_eq!(backup_content, "# 测试内容");
+    }
+
+    #[test]
+    fn test_backup_directory() {
+        let temp_dir = create_temp_dir();
+        let dir_path = temp_dir.path().join("test_dir");
+        fs::create_dir(&dir_path).unwrap();
+        fs::write(dir_path.join("file1.md"), "内容1").unwrap();
+        fs::write(dir_path.join("file2.md"), "内容2").unwrap();
+
+        let result = create_backup_internal(&dir_path.to_string_lossy());
+        assert!(result.is_ok());
+
+        let record = result.unwrap();
+        let backup_path = Path::new(&record.backup_path);
+        assert!(backup_path.exists());
+        assert!(backup_path.is_dir());
+    }
+
+    #[test]
+    fn test_backup_nonexistent_file() {
+        let result = create_backup_internal("/nonexistent/file.md");
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("文件不存在"));
+    }
+}

@@ -1,15 +1,18 @@
 <script setup lang="ts">
-  import { ref, computed, onMounted } from 'vue'
-  import { NMessageProvider, NDialogProvider, NConfigProvider, darkTheme, type GlobalTheme } from 'naive-ui'
+  import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+  import { NMessageProvider, NDialogProvider, NConfigProvider, NModal, darkTheme, type GlobalTheme } from 'naive-ui'
+  import { getCurrentWindow } from '@tauri-apps/api/window'
+  import { message as showMessage } from '@tauri-apps/plugin-dialog'
+  import type { Window as TauriWindow } from '@tauri-apps/api/window'
   import { useEnvironmentStore } from './stores/environment'
   import { useProjectStore } from './stores/project'
   import { useEditorStore } from './stores/editor'
-  import { useFileSystemStore } from './stores/filesystem'
   import { usePreviewStore } from './stores/preview'
   import { useLayoutStore } from './stores/layout'
   import { useThemeStore } from './stores/theme'
   import { useLoadingStore } from './stores/loading'
   import { extractPermalink } from './utils/frontmatter'
+  import { RecoveryService } from './services/recovery'
   import NodejsNotInstalledDialog from './components/NodejsNotInstalledDialog.vue'
   import WelcomeScreen from './components/WelcomeScreen.vue'
   import ProjectWizard from './components/ProjectWizard.vue'
@@ -34,9 +37,6 @@
 
   // 使用编辑器 store
   const editorStore = useEditorStore()
-
-  // 使用文件系统 store
-  const fileSystemStore = useFileSystemStore()
 
   // 使用预览 store
   const previewStore = usePreviewStore()
@@ -78,6 +78,16 @@
   const editorMainRef = ref<HTMLElement | null>(null)
   const previewPanelRef = ref<HTMLElement | null>(null)
 
+  // 恢复数据对话框显示状态
+  const showRecoveryDialog = ref(false)
+  // 恢复数据内容
+  const recoveryData = ref<{ filePath: string; fileName: string; content: string; savedAt: number } | null>(null)
+
+  // 崩溃恢复定时器 ID
+  let recoveryTimer: ReturnType<typeof setInterval> | null = null
+  // 窗口关闭事件取消函数
+  let closeUnlisten: (() => void) | null = null
+
   // 检查环境
   const checkEnvironment = async () => {
     await environmentStore.checkEnvironment()
@@ -115,33 +125,23 @@
 
   /**
    * 处理文件树中选择文件
+   * 需求 11.1: 文件读取失败时显示错误消息
+   * 需求 11.2: 读取失败时保护编辑器中已有的内容
    */
   const handleSelectFile = async (path: string) => {
-    try {
-      const content = await fileSystemStore.readFile(path)
-      const separator = path.includes('\\') ? '\\' : '/'
-      const name = path.split(separator).pop() || ''
-      editorStore.loadFile(
-        {
-          path,
-          name,
-          type: 'file',
-          size: content.length,
-          modified: Date.now(),
-        },
-        content
-      )
+    const success = await editorStore.openFile(path)
 
+    if (success) {
       // 解析 frontmatter 中的 permalink，自动导航预览面板
+      const name = editorStore.fileName
       if (name.endsWith('.md') || name.endsWith('.markdown')) {
-        const permalink = extractPermalink(content)
+        const permalink = extractPermalink(editorStore.content)
         if (permalink) {
           previewStore.navigateTo(permalink)
         }
       }
-    } catch (err) {
-      console.error('打开文件失败:', err)
     }
+    // 错误情况由 EditorPane 中的错误横幅显示，无需额外处理
   }
 
   /**
@@ -157,12 +157,133 @@
   }
 
   // 组件挂载时检查环境并初始化布局和主题
-  onMounted(() => {
+  onMounted(async () => {
     checkEnvironment()
     layoutStore.initLayout()
     themeStore.initTheme()
     configStore.loadConfig()
+
+    // ============================================================
+    // 需求 11.3: 崩溃恢复 - 检查是否有未保存的恢复数据
+    // ============================================================
+    try {
+      const data = await editorStore.checkRecovery()
+      if (data) {
+        recoveryData.value = data
+        showRecoveryDialog.value = true
+      }
+    } catch (err) {
+      console.warn('检查恢复数据失败:', err)
+    }
+
+    // ============================================================
+    // 需求 11.3: 定期保存恢复快照（每 10 秒）
+    // ============================================================
+    recoveryTimer = setInterval(() => {
+      editorStore.saveRecoverySnapshot()
+    }, 10000)
+
+    // ============================================================
+    // 需求 11.4, 11.5: 关闭前检查未保存的更改
+    // 使用三按钮对话框：保存 / 不保存 / 取消
+    // ============================================================
+    try {
+      const appWindow = getCurrentWindow()
+      closeUnlisten = await appWindow.onCloseRequested((event) => {
+        if (!editorStore.isDirty) {
+          // 没有未保存的更改，直接放行关闭（不做任何异步操作）
+          RecoveryService.clearRecoveryData().catch(() => {})
+          return
+        }
+
+        // 有未保存的更改，阻止默认关闭行为
+        event.preventDefault()
+
+        // 异步处理用户选择（不在回调中 await，而是独立的 Promise 链）
+        handleDirtyClose(appWindow)
+      })
+    } catch (err) {
+      console.warn('注册窗口关闭事件失败:', err)
+    }
   })
+
+  // 组件卸载前清理定时器和事件监听
+  onBeforeUnmount(() => {
+    if (recoveryTimer) {
+      clearInterval(recoveryTimer)
+      recoveryTimer = null
+    }
+    if (closeUnlisten) {
+      closeUnlisten()
+      closeUnlisten = null
+    }
+  })
+
+  /**
+   * 处理恢复数据 - 用户选择恢复
+   */
+  const handleRecoveryRestore = async () => {
+    if (recoveryData.value) {
+      editorStore.applyRecovery(recoveryData.value)
+    }
+    showRecoveryDialog.value = false
+    recoveryData.value = null
+  }
+
+  /**
+   * 处理恢复数据 - 用户选择丢弃
+   */
+  const handleRecoveryDiscard = async () => {
+    showRecoveryDialog.value = false
+    recoveryData.value = null
+    await RecoveryService.clearRecoveryData()
+  }
+
+  /**
+   * 处理有未保存更改时的关闭逻辑
+   * 独立的 async 函数，不在 onCloseRequested 回调中直接 await
+   * 需求 11.4: 关闭前检查未保存的更改
+   * 需求 11.5: 提示用户保存、放弃或取消关闭操作
+   */
+  const handleDirtyClose = async (appWindow: TauriWindow) => {
+    try {
+      // 显示三按钮确认对话框：保存 / 不保存 / 取消
+      const result = await showMessage(
+        '当前文件有未保存的更改，是否在关闭前保存？',
+        {
+          title: '未保存的更改',
+          kind: 'warning',
+          buttons: {
+            yes: '保存',
+            no: '不保存',
+            cancel: '取消',
+          },
+        },
+      )
+
+      // 用户选择取消，不关闭窗口
+      if (result === '取消' || result === 'Cancel') {
+        return
+      }
+
+      // 用户选择保存
+      if (result === '保存' || result === 'Yes') {
+        const saved = await editorStore.saveFile()
+        if (!saved) {
+          // 保存失败，不关闭窗口
+          return
+        }
+      }
+
+      // 保存成功或用户选择不保存，清除恢复数据并关闭
+      await RecoveryService.clearRecoveryData().catch(() => {})
+      await appWindow.destroy()
+    } catch (err) {
+      console.error('关闭前检查失败:', err)
+      // 出错时也尝试关闭窗口，避免卡死
+      await appWindow.destroy()
+    }
+  }
 </script>
 
 <template>
@@ -176,6 +297,27 @@
           @recheck="handleRecheck"
           @close="handleCloseDialog"
         />
+
+        <!-- 崩溃恢复对话框 -->
+        <!-- 需求 11.3: 应用崩溃时在重启时恢复未保存的编辑器内容 -->
+        <n-modal
+          v-model:show="showRecoveryDialog"
+          preset="dialog"
+          title="恢复未保存的内容"
+          :closable="false"
+          :mask-closable="false"
+          positive-text="恢复"
+          negative-text="丢弃"
+          @positive-click="handleRecoveryRestore"
+          @negative-click="handleRecoveryDiscard"
+        >
+          <template v-if="recoveryData">
+            <p>检测到上次编辑的文件有未保存的内容：</p>
+            <p style="margin: 8px 0; font-weight: 500;">{{ recoveryData.fileName }}</p>
+            <p style="color: #999; font-size: 12px;">{{ recoveryData.filePath }}</p>
+            <p style="margin-top: 8px;">是否恢复这些内容？</p>
+          </template>
+        </n-modal>
 
         <!-- 主内容区域 -->
         <main class="main-content">
@@ -386,6 +528,14 @@
     --iframe-bg: #ffffff;
     --iframe-overlay-bg: rgba(255, 255, 255, 0.9);
 
+    /* 错误/警告横幅 */
+    --error-banner-bg: #fff0f0;
+    --error-banner-border: #ffd0d0;
+    --error-banner-text: #c04040;
+    --warn-banner-bg: #fff8f0;
+    --warn-banner-border: #ffe0c0;
+    --warn-banner-text: #a06020;
+
     font-family: Inter, Avenir, Helvetica, Arial, sans-serif;
     font-size: 16px;
     line-height: 24px;
@@ -434,6 +584,14 @@
 
     --iframe-bg: #1e1e1e;
     --iframe-overlay-bg: rgba(30, 30, 30, 0.9);
+
+    /* 错误/警告横幅 */
+    --error-banner-bg: #3a2020;
+    --error-banner-border: #5c3030;
+    --error-banner-text: #f0a0a0;
+    --warn-banner-bg: #3a3020;
+    --warn-banner-border: #5c4a30;
+    --warn-banner-text: #f0c080;
 
     color: var(--app-text);
     background-color: var(--app-bg);

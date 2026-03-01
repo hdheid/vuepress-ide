@@ -76,8 +76,15 @@ pub fn map_event_kind(kind: &DebouncedEventKind) -> &'static str {
 /// 成功返回文件内容字符串，失败返回错误信息
 #[tauri::command]
 pub async fn read_file(path: String) -> Result<String, String> {
-    std::fs::read_to_string(&path)
-        .map_err(|e| format!("读取文件失败 '{}': {}", path, e))
+    std::fs::read_to_string(&path).map_err(|e| {
+        // 根据错误类型提供更具体的错误信息
+        let detail = match e.kind() {
+            std::io::ErrorKind::NotFound => "文件不存在",
+            std::io::ErrorKind::PermissionDenied => "没有读取权限",
+            _ => "读取时发生错误",
+        };
+        format!("{} '{}': {}", detail, path, e)
+    })
 }
 
 /// 写入文件内容
@@ -88,10 +95,20 @@ pub async fn read_file(path: String) -> Result<String, String> {
 ///
 /// # 返回
 /// 成功返回空，失败返回错误信息
+///
+/// # 需求
+/// - 11.2: 写入失败时前端应保留编辑器中的内容
 #[tauri::command]
 pub async fn write_file(path: String, content: String) -> Result<(), String> {
-    std::fs::write(&path, &content)
-        .map_err(|e| format!("写入文件失败 '{}': {}", path, e))
+    std::fs::write(&path, &content).map_err(|e| {
+        // 根据错误类型提供更具体的错误信息
+        let detail = match e.kind() {
+            std::io::ErrorKind::PermissionDenied => "没有写入权限",
+            std::io::ErrorKind::NotFound => "目标路径不存在",
+            _ => "写入时发生错误",
+        };
+        format!("{} '{}': {}", detail, path, e)
+    })
 }
 
 /// 获取目录树结构
@@ -550,7 +567,8 @@ mod tests {
     async fn test_read_file_not_exists() {
         let result = read_file("/nonexistent/path/file.txt".to_string()).await;
         assert!(result.is_err());
-        assert!(result.unwrap_err().contains("读取文件失败"));
+        // 错误信息应包含"文件不存在"（根据 ErrorKind::NotFound 映射）
+        assert!(result.unwrap_err().contains("文件不存在"));
     }
 
     #[tokio::test]
@@ -1904,8 +1922,8 @@ mod tests {
                 // 错误信息必须包含有意义的描述
                 let err_msg = result.unwrap_err();
                 prop_assert!(
-                    err_msg.contains("读取文件失败"),
-                    "错误信息应包含'读取文件失败'，实际: {}",
+                    err_msg.contains("文件不存在"),
+                    "错误信息应包含'文件不存在'，实际: {}",
                     err_msg
                 );
             }

@@ -22,6 +22,12 @@ mod toolbar;
 mod theme;
 // 防抖优化模型模块（仅用于属性测试）
 mod debounce;
+// 错误日志系统模块
+mod error_log;
+// 文件备份模块
+mod backup;
+// 崩溃恢复模块
+mod recovery;
 
 use devserver::{start_dev_server, stop_dev_server, get_server_status, find_available_port, DevServerManager};
 use environment::{check_nodejs, get_nodejs_version, check_package_manager};
@@ -35,6 +41,9 @@ use filesystem::{
 use git::{git_get_status, git_stage_all, git_commit, git_push, git_init, git_check_remote};
 use project::{validate_project, get_recent_projects, add_recent_project, list_subdirectories};
 use pty::{spawn_pty_process, write_pty_input, kill_pty_process, resize_pty, PtyManager};
+use error_log::{log_error, get_recent_logs, ErrorLogManager};
+use backup::create_backup;
+use recovery::{save_recovery_data, load_recovery_data, clear_recovery_data};
 
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 #[tauri::command]
@@ -54,6 +63,12 @@ pub fn run() {
         .manage(FileWatcherManager::new())
         // 注册 DevServerManager 为全局状态，管理 VuePress 开发服务器生命周期
         .manage(DevServerManager::new())
+        // 注册 ErrorLogManager 为全局状态，管理错误日志
+        .manage({
+            let manager = ErrorLogManager::new();
+            let _ = manager.init();
+            manager
+        })
         .invoke_handler(tauri::generate_handler![
             greet,
             check_nodejs,
@@ -99,7 +114,16 @@ pub fn run() {
             // VuePress 配置解析命令
             parse_vuepress_config,
             get_plume_config_items,
-            update_markdown_config
+            update_markdown_config,
+            // 错误日志命令
+            log_error,
+            get_recent_logs,
+            // 文件备份命令
+            create_backup,
+            // 崩溃恢复命令
+            save_recovery_data,
+            load_recovery_data,
+            clear_recovery_data
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
