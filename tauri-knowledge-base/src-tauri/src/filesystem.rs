@@ -332,17 +332,28 @@ pub async fn rename_path(old_path: String, new_path: String) -> Result<(), Strin
 }
 
 /// 删除文件或目录
+/// 在删除前自动创建备份（需求 11.6）
 ///
 /// 如果是目录则递归删除所有内容
 ///
 /// # 参数
 /// - `path`: 要删除的文件或目录路径
+///
+/// # 返回
+/// 成功返回空，失败返回错误信息
 #[tauri::command]
 pub async fn delete_path(path: String) -> Result<(), String> {
     let target = Path::new(&path);
     if !target.exists() {
         return Err(format!("路径不存在: {}", path));
     }
+
+    // 需求 11.6: 删除前自动创建备份（后端兜底）
+    if let Err(e) = crate::backup::create_backup(path.clone()).await {
+        // 备份失败仅记录警告，不阻止删除操作
+        eprintln!("删除前备份失败（后端兜底）: {}", e);
+    }
+
     if target.is_dir() {
         std::fs::remove_dir_all(&path)
             .map_err(|e| format!("删除目录失败 '{}': {}", path, e))
@@ -351,6 +362,7 @@ pub async fn delete_path(path: String) -> Result<(), String> {
             .map_err(|e| format!("删除文件失败 '{}': {}", path, e))
     }
 }
+
 
 // ============================================================
 // 文件系统监控功能

@@ -407,7 +407,7 @@
     const typeLabel = target.type === 'directory' ? '文件夹' : '文件'
     dialog.warning({
       title: `删除${typeLabel}`,
-      content: `确定要删除${typeLabel} "${target.label}" 吗？此操作不可撤销。`,
+      content: `确定要删除${typeLabel} "${target.label}" 吗？删除前会自动创建备份。`,
       positiveText: '删除',
       negativeText: '取消',
       onPositiveClick: async () => {

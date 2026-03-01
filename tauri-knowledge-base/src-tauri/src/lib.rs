@@ -42,7 +42,7 @@ use git::{git_get_status, git_stage_all, git_commit, git_push, git_init, git_che
 use project::{validate_project, get_recent_projects, add_recent_project, list_subdirectories};
 use pty::{spawn_pty_process, write_pty_input, kill_pty_process, resize_pty, PtyManager};
 use error_log::{log_error, get_recent_logs, ErrorLogManager};
-use backup::create_backup;
+use backup::{create_backup, list_backups, restore_backup};
 use recovery::{save_recovery_data, load_recovery_data, clear_recovery_data};
 
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
@@ -120,6 +120,8 @@ pub fn run() {
             get_recent_logs,
             // 文件备份命令
             create_backup,
+            list_backups,
+            restore_backup,
             // 崩溃恢复命令
             save_recovery_data,
             load_recovery_data,

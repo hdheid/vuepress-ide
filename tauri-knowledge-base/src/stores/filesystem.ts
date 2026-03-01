@@ -197,12 +197,23 @@ export const useFileSystemStore = defineStore('filesystem', () => {
 
   /**
    * 重命名文件或目录并刷新文件树
+   * 需求 11.6: 在破坏性操作前创建备份
    *
    * @param oldPath - 原路径
    * @param newPath - 新路径
    */
   const renamePath = async (oldPath: string, newPath: string) => {
     try {
+      // 需求 11.6: 重命名前创建备份（重命名可能导致数据丢失）
+      try {
+        await BackupService.createBackup(oldPath)
+      } catch (backupErr) {
+        // 备份失败不阻止重命名，但记录警告
+        const msg = backupErr instanceof Error ? backupErr.message : '备份失败'
+        await ErrorLogService.warn('filesystem', `重命名前备份失败: ${oldPath}`, msg)
+        console.warn('重命名前备份失败:', backupErr)
+      }
+
       await FileService.renamePath(oldPath, newPath)
       // 如果重命名的是当前选中的节点，更新选中路径
       if (selectedNodePath.value === oldPath) {
