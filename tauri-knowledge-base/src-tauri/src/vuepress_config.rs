@@ -1443,4 +1443,511 @@ export default defineUserConfig({
             );
         }
     }
+
+    // ============================================================
+    // 属性 19: VuePress 配置修改隔离性
+    // 验证需求: 14.5 - 只修改目标配置项的值（true/false）
+    // 验证需求: 14.6 - 更新配置文件并保持文件格式和其他配置不变
+    // ============================================================
+
+    /// 辅助函数：生成包含随机配置项的 VuePress 配置文件内容
+    ///
+    /// 从 36 个配置项中随机选取若干个，生成标准格式的配置文件。
+    /// 返回 (文件内容, 配置项键值对映射)
+    fn generate_config_content(
+        selected_keys: &[(usize, bool)],
+    ) -> (String, HashMap<String, bool>) {
+        let metas = get_all_config_metas();
+        let mut items_str = String::new();
+        let mut items_map = HashMap::new();
+
+        for &(idx, value) in selected_keys {
+            if idx < metas.len() {
+                let key = metas[idx].key;
+                items_str.push_str(&format!("      {}: {},\n", key, value));
+                items_map.insert(key.to_string(), value);
+            }
+        }
+
+        let content = format!(
+            r#"import {{ defineUserConfig }} from 'vuepress'
+import {{ plumeTheme }} from 'vuepress-theme-plume'
+
+export default defineUserConfig({{
+  theme: plumeTheme({{
+    markdown: {{
+{}    }}
+  }})
+}})
+"#,
+            items_str
+        );
+
+        (content, items_map)
+    }
+
+    /// 辅助函数：从文件内容中提取非 markdown 块的行
+    ///
+    /// 用于验证 markdown 块之外的内容是否被修改
+    fn extract_non_markdown_lines(content: &str) -> Vec<String> {
+        let mut result = Vec::new();
+        let mut in_markdown = false;
+        let markdown_start = Regex::new(r"^\s*markdown\s*:\s*\{").unwrap();
+        let mut depth: i32 = 0;
+
+        for line in content.lines() {
+            if !in_markdown {
+                if markdown_start.is_match(line) {
+                    in_markdown = true;
+                    depth = line.chars().filter(|c| *c == '{').count() as i32
+                        - line.chars().filter(|c| *c == '}').count() as i32;
+                } else {
+                    result.push(line.to_string());
+                }
+            } else {
+                depth += line.chars().filter(|c| *c == '{').count() as i32;
+                depth -= line.chars().filter(|c| *c == '}').count() as i32;
+                if depth <= 0 {
+                    in_markdown = false;
+                }
+            }
+        }
+
+        result
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(60))]
+
+        /// **Validates: Requirement 14.5**
+        /// 属性 19.1: 单项修改隔离性 - 修改一个配置项不影响其他配置项
+        ///
+        /// 给定一个包含多个配置项的文件，当只更新其中一个配置项时，
+        /// 其他所有配置项的值必须保持不变。
+        #[test]
+        fn prop_single_update_does_not_affect_others(
+            // 随机选择 3~8 个配置项作为初始配置
+            initial_count in 3usize..=8,
+            // 随机选择要修改的配置项索引（在初始配置中的位置）
+            target_offset in 0usize..8,
+            // 随机生成初始值
+            initial_values in proptest::collection::vec(proptest::bool::ANY, 8),
+        ) {
+            let metas = get_all_config_metas();
+            let count = initial_count.min(metas.len());
+
+            // 构造初始配置项
+            let selected: Vec<(usize, bool)> = (0..count)
+                .map(|i| (i, initial_values.get(i).copied().unwrap_or(false)))
+                .collect();
+
+            let (content, original_map) = generate_config_content(&selected);
+
+            // 写入临时文件
+            let mut temp_file = NamedTempFile::new().unwrap();
+            write!(temp_file, "{}", content).unwrap();
+            let path = temp_file.path().to_str().unwrap().to_string();
+
+            // 选择要修改的目标配置项
+            let target_idx = target_offset % count;
+            let target_key = metas[target_idx].key.to_string();
+            let original_value = original_map.get(&target_key).copied().unwrap_or(false);
+            let new_value = !original_value; // 翻转值
+
+            // 执行更新
+            let mut updates = HashMap::new();
+            updates.insert(target_key.clone(), new_value);
+
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            rt.block_on(update_markdown_config(path.clone(), updates)).unwrap();
+
+            // 重新解析文件，验证结果
+            let updated_content = std::fs::read_to_string(&path).unwrap();
+            let updated_values = extract_markdown_config(&updated_content);
+
+            // 验证目标项已被修改
+            assert_eq!(
+                updated_values.get(&target_key).copied(),
+                Some(new_value),
+                "目标配置项 '{}' 应被修改为 {}",
+                target_key, new_value
+            );
+
+            // 验证其他项未被修改
+            for (key, &original_val) in &original_map {
+                if key != &target_key {
+                    assert_eq!(
+                        updated_values.get(key).copied(),
+                        Some(original_val),
+                        "非目标配置项 '{}' 的值不应改变（期望 {}, 实际 {:?}）",
+                        key, original_val, updated_values.get(key)
+                    );
+                }
+            }
+        }
+
+        /// **Validates: Requirement 14.6**
+        /// 属性 19.2: 文件格式保持不变 - 修改配置项后，markdown 块之外的内容不变
+        ///
+        /// 对于任意配置修改操作，import 语句、export 声明、plumeTheme 调用等
+        /// markdown 块之外的所有行必须保持原样。
+        #[test]
+        fn prop_update_preserves_non_markdown_content(
+            // 随机选择 2~6 个配置项
+            initial_count in 2usize..=6,
+            initial_values in proptest::collection::vec(proptest::bool::ANY, 6),
+            // 随机选择要修改的项数
+            update_count in 1usize..=3,
+            update_values in proptest::collection::vec(proptest::bool::ANY, 3),
+        ) {
+            let metas = get_all_config_metas();
+            let count = initial_count.min(metas.len());
+
+            // 构造初始配置
+            let selected: Vec<(usize, bool)> = (0..count)
+                .map(|i| (i, initial_values.get(i).copied().unwrap_or(false)))
+                .collect();
+
+            let (content, _) = generate_config_content(&selected);
+
+            // 提取修改前的非 markdown 行
+            let before_lines = extract_non_markdown_lines(&content);
+
+            // 写入临时文件
+            let mut temp_file = NamedTempFile::new().unwrap();
+            write!(temp_file, "{}", content).unwrap();
+            let path = temp_file.path().to_str().unwrap().to_string();
+
+            // 构造更新
+            let actual_update_count = update_count.min(count);
+            let mut updates = HashMap::new();
+            for i in 0..actual_update_count {
+                let key = metas[i].key.to_string();
+                let val = update_values.get(i).copied().unwrap_or(true);
+                updates.insert(key, val);
+            }
+
+            // 执行更新
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            rt.block_on(update_markdown_config(path.clone(), updates)).unwrap();
+
+            // 提取修改后的非 markdown 行
+            let updated_content = std::fs::read_to_string(&path).unwrap();
+            let after_lines = extract_non_markdown_lines(&updated_content);
+
+            // 验证非 markdown 内容完全一致
+            assert_eq!(
+                before_lines, after_lines,
+                "markdown 块之外的内容不应被修改"
+            );
+        }
+
+        /// **Validates: Requirement 14.5**
+        /// 属性 19.3: 批量修改精确性 - 同时修改多个配置项时，每个修改都精确生效
+        ///
+        /// 给定一组需要更新的配置项，更新后每个目标项的值必须等于指定的新值，
+        /// 非目标项的值必须保持不变。
+        #[test]
+        fn prop_batch_update_precise(
+            // 初始配置项数量
+            initial_count in 4usize..=10,
+            initial_values in proptest::collection::vec(proptest::bool::ANY, 10),
+            // 要修改的配置项数量
+            update_count in 1usize..=5,
+            update_values in proptest::collection::vec(proptest::bool::ANY, 5),
+        ) {
+            let metas = get_all_config_metas();
+            let count = initial_count.min(metas.len());
+
+            // 构造初始配置
+            let selected: Vec<(usize, bool)> = (0..count)
+                .map(|i| (i, initial_values.get(i).copied().unwrap_or(false)))
+                .collect();
+
+            let (content, original_map) = generate_config_content(&selected);
+
+            // 写入临时文件
+            let mut temp_file = NamedTempFile::new().unwrap();
+            write!(temp_file, "{}", content).unwrap();
+            let path = temp_file.path().to_str().unwrap().to_string();
+
+            // 构造批量更新（从初始配置中选取部分项进行修改）
+            let actual_update_count = update_count.min(count);
+            let mut updates = HashMap::new();
+            for i in 0..actual_update_count {
+                let key = metas[i].key.to_string();
+                let val = update_values.get(i).copied().unwrap_or(true);
+                updates.insert(key, val);
+            }
+
+            // 执行更新
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            rt.block_on(update_markdown_config(path.clone(), updates.clone())).unwrap();
+
+            // 重新解析
+            let updated_content = std::fs::read_to_string(&path).unwrap();
+            let updated_values = extract_markdown_config(&updated_content);
+
+            // 验证每个更新项的值正确
+            for (key, &expected_val) in &updates {
+                assert_eq!(
+                    updated_values.get(key).copied(),
+                    Some(expected_val),
+                    "批量更新后配置项 '{}' 应为 {}",
+                    key, expected_val
+                );
+            }
+
+            // 验证非更新项保持不变
+            for (key, &original_val) in &original_map {
+                if !updates.contains_key(key) {
+                    assert_eq!(
+                        updated_values.get(key).copied(),
+                        Some(original_val),
+                        "批量更新后非目标配置项 '{}' 不应改变（期望 {}）",
+                        key, original_val
+                    );
+                }
+            }
+        }
+
+        /// **Validates: Requirement 14.5, 14.6**
+        /// 属性 19.4: 幂等性 - 用相同值更新配置项，文件内容不应发生语义变化
+        ///
+        /// 当更新值与当前值相同时，重新解析后的配置项值必须与更新前完全一致。
+        #[test]
+        fn prop_update_with_same_value_is_idempotent(
+            initial_count in 2usize..=6,
+            initial_values in proptest::collection::vec(proptest::bool::ANY, 6),
+        ) {
+            let metas = get_all_config_metas();
+            let count = initial_count.min(metas.len());
+
+            // 构造初始配置
+            let selected: Vec<(usize, bool)> = (0..count)
+                .map(|i| (i, initial_values.get(i).copied().unwrap_or(false)))
+                .collect();
+
+            let (content, original_map) = generate_config_content(&selected);
+
+            // 写入临时文件
+            let mut temp_file = NamedTempFile::new().unwrap();
+            write!(temp_file, "{}", content).unwrap();
+            let path = temp_file.path().to_str().unwrap().to_string();
+
+            // 用相同的值进行更新（幂等操作）
+            let updates = original_map.clone();
+
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            rt.block_on(update_markdown_config(path.clone(), updates)).unwrap();
+
+            // 重新解析，验证所有值不变
+            let updated_content = std::fs::read_to_string(&path).unwrap();
+            let updated_values = extract_markdown_config(&updated_content);
+
+            for (key, &original_val) in &original_map {
+                assert_eq!(
+                    updated_values.get(key).copied(),
+                    Some(original_val),
+                    "幂等更新后配置项 '{}' 的值不应改变（期望 {}）",
+                    key, original_val
+                );
+            }
+        }
+
+        /// **Validates: Requirement 14.6**
+        /// 属性 19.5: 连续修改累积正确性 - 多次连续修改后，最终状态等于所有修改的叠加
+        ///
+        /// 对同一文件执行多次独立的单项修改后，最终文件中每个配置项的值
+        /// 必须等于最后一次对该项的修改值（或未修改时的初始值）。
+        #[test]
+        fn prop_sequential_updates_accumulate_correctly(
+            initial_count in 3usize..=6,
+            initial_values in proptest::collection::vec(proptest::bool::ANY, 6),
+            // 两轮修改的目标索引和值
+            first_target in 0usize..6,
+            first_value: bool,
+            second_target in 0usize..6,
+            second_value: bool,
+        ) {
+            let metas = get_all_config_metas();
+            let count = initial_count.min(metas.len());
+
+            // 构造初始配置
+            let selected: Vec<(usize, bool)> = (0..count)
+                .map(|i| (i, initial_values.get(i).copied().unwrap_or(false)))
+                .collect();
+
+            let (content, mut expected_map) = generate_config_content(&selected);
+
+            // 写入临时文件
+            let mut temp_file = NamedTempFile::new().unwrap();
+            write!(temp_file, "{}", content).unwrap();
+            let path = temp_file.path().to_str().unwrap().to_string();
+
+            let rt = tokio::runtime::Runtime::new().unwrap();
+
+            // 第一轮修改
+            let first_key = metas[first_target % count].key.to_string();
+            let mut updates1 = HashMap::new();
+            updates1.insert(first_key.clone(), first_value);
+            expected_map.insert(first_key, first_value);
+            rt.block_on(update_markdown_config(path.clone(), updates1)).unwrap();
+
+            // 第二轮修改
+            let second_key = metas[second_target % count].key.to_string();
+            let mut updates2 = HashMap::new();
+            updates2.insert(second_key.clone(), second_value);
+            expected_map.insert(second_key, second_value);
+            rt.block_on(update_markdown_config(path.clone(), updates2)).unwrap();
+
+            // 验证最终状态
+            let final_content = std::fs::read_to_string(&path).unwrap();
+            let final_values = extract_markdown_config(&final_content);
+
+            for (key, &expected_val) in &expected_map {
+                assert_eq!(
+                    final_values.get(key).copied(),
+                    Some(expected_val),
+                    "连续修改后配置项 '{}' 应为 {}",
+                    key, expected_val
+                );
+            }
+        }
+
+        /// **Validates: Requirement 14.6**
+        /// 属性 19.6: 新增配置项不破坏已有项 - 添加新配置项时，已有项保持不变
+        ///
+        /// 当 updates 中包含文件中不存在的配置项时，该项应被新增，
+        /// 同时已有的所有配置项值必须保持不变。
+        #[test]
+        fn prop_adding_new_key_preserves_existing(
+            // 初始配置使用前 3 个 key
+            initial_values in proptest::collection::vec(proptest::bool::ANY, 3),
+            // 新增的 key 使用第 4~6 个 key
+            new_key_offset in 3usize..=5,
+            new_value: bool,
+        ) {
+            let metas = get_all_config_metas();
+
+            // 构造初始配置（前 3 个 key）
+            let selected: Vec<(usize, bool)> = (0..3)
+                .map(|i| (i, initial_values.get(i).copied().unwrap_or(false)))
+                .collect();
+
+            let (content, original_map) = generate_config_content(&selected);
+
+            // 写入临时文件
+            let mut temp_file = NamedTempFile::new().unwrap();
+            write!(temp_file, "{}", content).unwrap();
+            let path = temp_file.path().to_str().unwrap().to_string();
+
+            // 添加一个新的配置项
+            let new_key = metas[new_key_offset].key.to_string();
+            let mut updates = HashMap::new();
+            updates.insert(new_key.clone(), new_value);
+
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            rt.block_on(update_markdown_config(path.clone(), updates)).unwrap();
+
+            // 验证
+            let updated_content = std::fs::read_to_string(&path).unwrap();
+            let updated_values = extract_markdown_config(&updated_content);
+
+            // 新增项应存在且值正确
+            assert_eq!(
+                updated_values.get(&new_key).copied(),
+                Some(new_value),
+                "新增配置项 '{}' 应为 {}",
+                new_key, new_value
+            );
+
+            // 已有项应保持不变
+            for (key, &original_val) in &original_map {
+                assert_eq!(
+                    updated_values.get(key).copied(),
+                    Some(original_val),
+                    "新增配置项时，已有项 '{}' 不应改变（期望 {}）",
+                    key, original_val
+                );
+            }
+        }
+    }
+
+    /// **Validates: Requirement 14.6**
+    /// 属性 19.7: import 语句完整保留 - 修改配置后 import 行完全不变
+    ///
+    /// 确定性测试：验证包含多种格式元素的配置文件在修改后，
+    /// import 语句、空行、注释等非配置内容完全保留。
+    #[test]
+    fn test_update_preserves_imports_and_structure() {
+        let content = r#"import { defineUserConfig } from 'vuepress'
+import { plumeTheme } from 'vuepress-theme-plume'
+
+// 这是一个注释
+export default defineUserConfig({
+  lang: 'zh-CN',
+  title: '我的知识库',
+  theme: plumeTheme({
+    markdown: {
+      hint: true,
+      alert: false,
+      math: true,
+    }
+  })
+})
+"#;
+        let mut temp_file = NamedTempFile::new().unwrap();
+        write!(temp_file, "{}", content).unwrap();
+        let path = temp_file.path().to_str().unwrap().to_string();
+
+        let mut updates = HashMap::new();
+        updates.insert("hint".to_string(), false);
+        updates.insert("math".to_string(), false);
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(update_markdown_config(path.clone(), updates)).unwrap();
+
+        let result = std::fs::read_to_string(&path).unwrap();
+
+        // import 语句完整保留
+        assert!(result.contains("import { defineUserConfig } from 'vuepress'"));
+        assert!(result.contains("import { plumeTheme } from 'vuepress-theme-plume'"));
+        // 注释保留
+        assert!(result.contains("// 这是一个注释"));
+        // 其他配置保留
+        assert!(result.contains("lang: 'zh-CN'"));
+        assert!(result.contains("title: '我的知识库'"));
+        // 未修改的配置项保持不变
+        assert!(result.contains("alert: false"));
+        // 修改的配置项已更新
+        assert!(result.contains("hint: false"));
+        assert!(result.contains("math: false"));
+    }
+
+    /// **Validates: Requirement 14.5**
+    /// 属性 19.8: 空更新不修改文件 - 空的 updates 映射不应改变文件内容
+    #[test]
+    fn test_empty_update_preserves_file_exactly() {
+        let content = r#"export default defineUserConfig({
+  theme: plumeTheme({
+    markdown: {
+      hint: true,
+      alert: false,
+    }
+  })
+})
+"#;
+        let mut temp_file = NamedTempFile::new().unwrap();
+        write!(temp_file, "{}", content).unwrap();
+        let path = temp_file.path().to_str().unwrap().to_string();
+
+        let updates = HashMap::new();
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(update_markdown_config(path.clone(), updates)).unwrap();
+
+        let result = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(result, content, "空更新不应修改文件内容");
+    }
 }
