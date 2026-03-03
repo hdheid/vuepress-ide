@@ -221,10 +221,11 @@
 
   /**
    * 处理恢复数据 - 用户选择恢复
+   * 需求 11.3: 从恢复数据中还原编辑器内容
    */
   const handleRecoveryRestore = async () => {
     if (recoveryData.value) {
-      editorStore.applyRecovery(recoveryData.value)
+      await editorStore.applyRecovery(recoveryData.value)
     }
     showRecoveryDialog.value = false
     recoveryData.value = null
@@ -315,6 +316,9 @@
             <p>检测到上次编辑的文件有未保存的内容：</p>
             <p style="margin: 8px 0; font-weight: 500;">{{ recoveryData.fileName }}</p>
             <p style="color: #999; font-size: 12px;">{{ recoveryData.filePath }}</p>
+            <p style="color: #999; font-size: 12px; margin-top: 4px;">
+              保存时间: {{ new Date(recoveryData.savedAt).toLocaleString() }}
+            </p>
             <p style="margin-top: 8px;">是否恢复这些内容？</p>
           </template>
         </n-modal>

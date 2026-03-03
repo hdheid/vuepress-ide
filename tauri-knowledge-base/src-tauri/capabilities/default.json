@@ -3,5 +3,19 @@
   "identifier": "default",
   "description": "Capability for the main window",
   "windows": ["main"],
-  "permissions": ["core:default", "opener:default", "process:default", "dialog:default", "core:window:allow-destroy", "core:window:allow-close"]
+  "permissions": [
+    "core:default",
+    "opener:default",
+    {
+      "identifier": "opener:allow-open-path",
+      "allow": [
+        { "path": "$DATA/tauri-knowledge-base/logs" },
+        { "path": "$DATA/tauri-knowledge-base/logs/**" }
+      ]
+    },
+    "process:default",
+    "dialog:default",
+    "core:window:allow-destroy",
+    "core:window:allow-close"
+  ]
 }

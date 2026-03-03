@@ -14,6 +14,7 @@ import {
   type ServerReadyPayload,
   type ServerStatePayload,
 } from '../services/devserver'
+import { ErrorLogService } from '../services/error-log'
 import type { UnlistenFn } from '@tauri-apps/api/event'
 
 /** 服务器日志条目 */
@@ -207,6 +208,12 @@ export const usePreviewStore = defineStore('preview', () => {
       const msg = err instanceof Error ? err.message : '启动开发服务器失败'
       error.value = msg
       serverState.value = 'error'
+      // 记录错误到日志
+      await ErrorLogService.error(
+        'devserver',
+        '启动开发服务器失败',
+        `项目: ${path}, 命令: ${command}, 错误: ${msg}`,
+      )
       console.error('启动开发服务器失败:', err)
     } finally {
       isOperating.value = false
@@ -236,6 +243,12 @@ export const usePreviewStore = defineStore('preview', () => {
     } catch (err) {
       const msg = err instanceof Error ? err.message : '停止开发服务器失败'
       error.value = msg
+      // 记录错误到日志
+      await ErrorLogService.error(
+        'devserver',
+        '停止开发服务器失败',
+        `项目: ${projectPath.value}, 错误: ${msg}`,
+      )
       console.error('停止开发服务器失败:', err)
     } finally {
       isOperating.value = false

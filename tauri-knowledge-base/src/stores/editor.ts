@@ -347,10 +347,11 @@ export const useEditorStore = defineStore('editor', () => {
   /**
    * 应用恢复数据到编辑器
    * 用户确认恢复后调用
+   * 会尝试从磁盘读取原始文件内容，以便精确判断是否有差异
    *
    * @param recoveryData - 恢复数据
    */
-  const applyRecovery = (recoveryData: { filePath: string; fileName: string; content: string }) => {
+  const applyRecovery = async (recoveryData: { filePath: string; fileName: string; content: string }) => {
     currentFile.value = {
       path: recoveryData.filePath,
       name: recoveryData.fileName,
@@ -359,10 +360,20 @@ export const useEditorStore = defineStore('editor', () => {
       modified: Date.now(),
     }
     content.value = recoveryData.content
-    // 从磁盘读取原始内容来判断是否有差异
-    originalContent.value = '' // 标记为有修改
-    isDirty.value = true
+
+    // 尝试从磁盘读取原始文件内容，精确判断恢复内容是否与磁盘一致
+    try {
+      const diskContent = await FileService.readFile(recoveryData.filePath)
+      originalContent.value = diskContent
+      isDirty.value = recoveryData.content !== diskContent
+    } catch {
+      // 文件可能已被删除或不可读，标记为有修改
+      originalContent.value = ''
+      isDirty.value = true
+    }
+
     saveError.value = null
+    loadError.value = null
     updateStats()
   }
 

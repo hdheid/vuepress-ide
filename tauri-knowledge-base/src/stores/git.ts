@@ -16,6 +16,7 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { GitService, parseGitError } from '../services/git'
 import type { GitStatus, CommitResult, GitErrorInfo } from '../services/git'
+import { ErrorLogService } from '../services/error-log'
 
 export type { GitStatus, CommitResult, GitErrorInfo }
 
@@ -85,11 +86,18 @@ export const useGitStore = defineStore('git', () => {
   /**
    * 设置结构化错误信息
    * 同时更新 error（简单消息）和 errorInfo（结构化信息）
+   * 并记录到错误日志
    */
-  const setError = (err: unknown) => {
+  const setError = async (err: unknown) => {
     const info = parseGitError(err)
     errorInfo.value = info
     error.value = info.message
+    // 记录错误到日志文件
+    await ErrorLogService.error(
+      'git',
+      `Git 操作失败: ${info.kind}`,
+      `仓库: ${repoPath.value}, 消息: ${info.message}, 建议: ${info.suggestions?.join(', ') || '无'}`,
+    )
   }
 
   // ============================================================
@@ -166,7 +174,7 @@ export const useGitStore = defineStore('git', () => {
       await refreshStatus()
       return result
     } catch (err) {
-      setError(err)
+      await setError(err)
       return null
     } finally {
       isCommitting.value = false
@@ -214,7 +222,7 @@ export const useGitStore = defineStore('git', () => {
       await refreshStatus()
       return true
     } catch (err) {
-      setError(err)
+      await setError(err)
       return false
     } finally {
       isPushing.value = false
@@ -245,7 +253,7 @@ export const useGitStore = defineStore('git', () => {
       await refreshStatus()
       return true
     } catch (err) {
-      setError(err)
+      await setError(err)
       return false
     } finally {
       isInitializing.value = false

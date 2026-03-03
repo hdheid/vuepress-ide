@@ -72,4 +72,13 @@ export class ErrorLogService {
       return []
     }
   }
+
+  /**
+   * 获取错误日志目录绝对路径
+   *
+   * @returns 日志目录绝对路径
+   */
+  static async getLogDirectory(): Promise<string> {
+    return await invoke<string>('get_error_log_dir')
+  }
 }

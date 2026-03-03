@@ -41,7 +41,7 @@ use filesystem::{
 use git::{git_get_status, git_stage_all, git_commit, git_push, git_init, git_check_remote};
 use project::{validate_project, get_recent_projects, add_recent_project, list_subdirectories};
 use pty::{spawn_pty_process, write_pty_input, kill_pty_process, resize_pty, PtyManager};
-use error_log::{log_error, get_recent_logs, ErrorLogManager};
+use error_log::{log_error, get_recent_logs, get_error_log_dir, ErrorLogManager};
 use backup::{create_backup, list_backups, restore_backup};
 use recovery::{save_recovery_data, load_recovery_data, clear_recovery_data};
 
@@ -118,6 +118,7 @@ pub fn run() {
             // 错误日志命令
             log_error,
             get_recent_logs,
+            get_error_log_dir,
             // 文件备份命令
             create_backup,
             list_backups,

@@ -55,17 +55,27 @@ impl ErrorLogManager {
 
     /// 初始化日志目录
     pub fn init(&self) -> Result<(), String> {
+        let _ = self.ensure_log_dir()?;
+        Ok(())
+    }
+
+    /// 确保日志目录已初始化并存在，返回日志目录绝对路径
+    pub fn ensure_log_dir(&self) -> Result<PathBuf, String> {
+        let mut guard = self.log_dir.lock().unwrap();
+        if let Some(existing) = guard.as_ref() {
+            return Ok(existing.clone());
+        }
+
         let log_dir = get_log_dir()?;
         fs::create_dir_all(&log_dir)
             .map_err(|e| format!("创建日志目录失败: {}", e))?;
-        *self.log_dir.lock().unwrap() = Some(log_dir);
-        Ok(())
+        *guard = Some(log_dir.clone());
+        Ok(log_dir)
     }
 
     /// 获取当前日志文件路径
     fn current_log_path(&self) -> Result<PathBuf, String> {
-        let guard = self.log_dir.lock().unwrap();
-        let log_dir = guard.as_ref().ok_or("日志系统未初始化")?;
+        let log_dir = self.ensure_log_dir()?;
         Ok(log_dir.join("app.log"))
     }
 
@@ -208,6 +218,15 @@ pub async fn get_recent_logs(
     max_lines: Option<usize>,
 ) -> Result<Vec<String>, String> {
     log_manager.read_recent(max_lines.unwrap_or(50))
+}
+
+/// 获取错误日志目录绝对路径（并确保目录存在）
+#[tauri::command]
+pub async fn get_error_log_dir(
+    log_manager: tauri::State<'_, ErrorLogManager>,
+) -> Result<String, String> {
+    let dir = log_manager.ensure_log_dir()?;
+    Ok(dir.to_string_lossy().to_string())
 }
 
 // ============================================================

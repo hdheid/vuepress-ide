@@ -10,6 +10,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { ConfigService, type AppConfig, type ConfigValidation } from '../services/config'
+import { ErrorLogService } from '../services/error-log'
 
 // 导出类型
 export type { AppConfig, ConfigValidation }
@@ -85,6 +86,8 @@ export const useConfigStore = defineStore('config', () => {
     } catch (err) {
       const msg = err instanceof Error ? err.message : '加载配置失败'
       error.value = msg
+      // 记录错误到日志
+      await ErrorLogService.error('config', '加载配置失败', msg)
       console.error('加载配置失败:', err)
       // 加载失败时使用默认配置
       config.value = { ...DEFAULT_CONFIG }
@@ -113,6 +116,8 @@ export const useConfigStore = defineStore('config', () => {
     } catch (err) {
       const msg = err instanceof Error ? err.message : '保存配置失败'
       error.value = msg
+      // 记录错误到日志
+      await ErrorLogService.error('config', '保存配置失败', msg)
       console.error('保存配置失败:', err)
       return false
     } finally {
