@@ -3114,4 +3114,380 @@ mod tests {
         }
     }
 
+    // ============================================================
+    // 属性 27: 文件操作失败保护 - 属性测试
+    // 验证需求: 11.2（文件写入失败时保留编辑器中的内容）
+    // ============================================================
+
+    mod prop_file_operation_protection {
+        use super::*;
+        use proptest::prelude::*;
+        use std::fs;
+
+        /// 创建临时测试目录
+        fn create_temp_dir() -> TempDir {
+            tempfile::tempdir().expect("创建临时目录失败")
+        }
+
+        /// 生成任意文件内容策略
+        fn arbitrary_content_strategy() -> impl Strategy<Value = String> {
+            prop::string::string_regex("[a-zA-Z0-9\u{4e00}-\u{9fff} \n]{0,500}").unwrap()
+        }
+
+        /// 生成 Markdown 内容策略
+        fn markdown_content_strategy() -> impl Strategy<Value = String> {
+            prop::string::string_regex(
+                "# [a-zA-Z\u{4e00}-\u{9fff}]{3,20}\n\n[a-zA-Z0-9\u{4e00}-\u{9fff} \n]{10,100}",
+            )
+            .unwrap()
+        }
+
+        // ===== 属性 27.1: 写入失败时返回错误 =====
+        // 对于任何无效的写入操作（如只读文件、不存在的目录），
+        // write_file 必须返回 Err 而不是 panic 或静默失败
+        proptest! {
+            /// **Validates: Requirements 11.2**
+            /// 属性 27.1: 写入失败时返回错误
+            ///
+            /// 验证当文件写入失败时（如权限不足、路径不存在），
+            /// write_file 函数能够正确返回错误而不是 panic
+            #[test]
+            fn prop_write_failure_returns_error(
+                content in arbitrary_content_strategy(),
+            ) {
+                let rt = tokio::runtime::Runtime::new().unwrap();
+
+                // 场景 1: 写入到不存在的目录（父目录不存在）
+                let invalid_path = "/nonexistent_dir_12345/subdir/file.md".to_string();
+                let result = rt.block_on(write_file(invalid_path.clone(), content.clone()));
+                
+                prop_assert!(
+                    result.is_err(),
+                    "写入到不存在的目录应该返回错误"
+                );
+                
+                let err_msg = result.unwrap_err();
+                prop_assert!(
+                    err_msg.contains("目标路径不存在") || err_msg.contains("写入时发生错误"),
+                    "错误信息应该包含路径不存在的提示，实际: {}",
+                    err_msg
+                );
+            }
+        }
+
+        // ===== 属性 27.2: 写入失败不影响原文件 =====
+        // 当写入操作失败时，原文件的内容必须保持不变
+        proptest! {
+            /// **Validates: Requirements 11.2**
+            /// 属性 27.2: 写入失败不影响原文件
+            ///
+            /// 验证当文件写入失败时，原文件的内容保持不变，
+            /// 确保不会因为写入失败而导致数据丢失
+            #[test]
+            fn prop_write_failure_preserves_original(
+                original_content in markdown_content_strategy(),
+                new_content in arbitrary_content_strategy(),
+            ) {
+                let dir = create_temp_dir();
+                let file_path = dir.path().join("protected_file.md");
+                let path_str = file_path.to_string_lossy().to_string();
+
+                let rt = tokio::runtime::Runtime::new().unwrap();
+
+                // 步骤 1: 创建原始文件
+                rt.block_on(write_file(path_str.clone(), original_content.clone()))
+                    .unwrap();
+
+                // 步骤 2: 将文件设置为只读（模拟权限错误）
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let mut perms = fs::metadata(&file_path).unwrap().permissions();
+                    perms.set_mode(0o444); // 只读权限
+                    fs::set_permissions(&file_path, perms).unwrap();
+                }
+
+                #[cfg(windows)]
+                {
+                    let mut perms = fs::metadata(&file_path).unwrap().permissions();
+                    perms.set_readonly(true);
+                    fs::set_permissions(&file_path, perms).unwrap();
+                }
+
+                // 步骤 3: 尝试写入新内容（应该失败）
+                let result = rt.block_on(write_file(path_str.clone(), new_content.clone()));
+                
+                prop_assert!(
+                    result.is_err(),
+                    "写入只读文件应该返回错误"
+                );
+
+                // 步骤 4: 恢复文件权限以便读取
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let mut perms = fs::metadata(&file_path).unwrap().permissions();
+                    perms.set_mode(0o644); // 恢复读写权限
+                    fs::set_permissions(&file_path, perms).unwrap();
+                }
+
+                #[cfg(windows)]
+                {
+                    let mut perms = fs::metadata(&file_path).unwrap().permissions();
+                    perms.set_readonly(false);
+                    fs::set_permissions(&file_path, perms).unwrap();
+                }
+
+                // 步骤 5: 验证原文件内容未被修改
+                let current_content = rt.block_on(read_file(path_str)).unwrap();
+                prop_assert_eq!(
+                    &current_content, &original_content,
+                    "写入失败后原文件内容必须保持不变"
+                );
+            }
+        }
+
+        // ===== 属性 27.3: 错误信息包含路径 =====
+        // 当写入失败时，错误信息必须包含文件路径，方便用户定位问题
+        proptest! {
+            /// **Validates: Requirements 11.1, 11.2**
+            /// 属性 27.3: 错误信息包含路径
+            ///
+            /// 验证当文件写入失败时，错误信息包含文件路径，
+            /// 帮助用户快速定位问题
+            #[test]
+            fn prop_write_error_contains_path(
+                content in arbitrary_content_strategy(),
+            ) {
+                let rt = tokio::runtime::Runtime::new().unwrap();
+
+                // 使用一个明显无效的路径
+                let invalid_path = "/invalid_root_12345/test.md".to_string();
+                let result = rt.block_on(write_file(invalid_path.clone(), content));
+                
+                prop_assert!(result.is_err(), "写入无效路径应该返回错误");
+                
+                let err_msg = result.unwrap_err();
+                prop_assert!(
+                    err_msg.contains(&invalid_path) || err_msg.contains("invalid_root_12345"),
+                    "错误信息应该包含文件路径，实际: {}",
+                    err_msg
+                );
+            }
+        }
+
+        // ===== 属性 27.4: 部分写入失败的原子性 =====
+        // 验证写入操作的原子性：要么完全成功，要么完全失败
+        proptest! {
+            /// **Validates: Requirements 11.2**
+            /// 属性 27.4: 写入操作的原子性
+            ///
+            /// 验证文件写入操作是原子的：要么完全成功，要么完全失败，
+            /// 不会出现部分写入的情况
+            #[test]
+            fn prop_write_atomicity(
+                original_content in markdown_content_strategy(),
+                new_content in arbitrary_content_strategy(),
+            ) {
+                let dir = create_temp_dir();
+                let file_path = dir.path().join("atomic_test.md");
+                let path_str = file_path.to_string_lossy().to_string();
+
+                let rt = tokio::runtime::Runtime::new().unwrap();
+
+                // 步骤 1: 创建原始文件
+                rt.block_on(write_file(path_str.clone(), original_content.clone()))
+                    .unwrap();
+
+                // 步骤 2: 尝试写入新内容
+                let write_result = rt.block_on(write_file(path_str.clone(), new_content.clone()));
+
+                // 步骤 3: 读取文件内容
+                let current_content = rt.block_on(read_file(path_str)).unwrap();
+
+                // 验证原子性：内容要么是原始的，要么是新的，不会是混合的
+                if write_result.is_ok() {
+                    prop_assert_eq!(
+                        &current_content, &new_content,
+                        "写入成功时，文件内容必须完全是新内容"
+                    );
+                } else {
+                    prop_assert_eq!(
+                        &current_content, &original_content,
+                        "写入失败时，文件内容必须保持为原始内容"
+                    );
+                }
+
+                // 不应该出现部分写入的情况
+                if current_content != original_content && current_content != new_content {
+                    prop_assert!(
+                        false,
+                        "文件内容不应该是原始内容和新内容的混合"
+                    );
+                }
+            }
+        }
+
+        // ===== 属性 27.5: 读取失败时返回错误 =====
+        // 对于任何无效的读取操作，read_file 必须返回 Err
+        proptest! {
+            /// **Validates: Requirements 11.1**
+            /// 属性 27.5: 读取失败时返回错误
+            ///
+            /// 验证当文件读取失败时（如文件不存在、权限不足），
+            /// read_file 函数能够正确返回错误
+            #[test]
+            fn prop_read_failure_returns_error(
+                filename in "[a-zA-Z0-9_]{5,15}\\.md",
+            ) {
+                let rt = tokio::runtime::Runtime::new().unwrap();
+
+                // 场景 1: 读取不存在的文件
+                let nonexistent_path = format!("/nonexistent_dir_12345/{}", filename);
+                let result = rt.block_on(read_file(nonexistent_path.clone()));
+                
+                prop_assert!(
+                    result.is_err(),
+                    "读取不存在的文件应该返回错误"
+                );
+                
+                let err_msg = result.unwrap_err();
+                prop_assert!(
+                    err_msg.contains("文件不存在") || err_msg.contains("读取时发生错误"),
+                    "错误信息应该包含文件不存在的提示，实际: {}",
+                    err_msg
+                );
+            }
+        }
+
+        // ===== 属性 27.6: 读取错误信息包含路径 =====
+        proptest! {
+            /// **Validates: Requirements 11.1**
+            /// 属性 27.6: 读取错误信息包含路径
+            ///
+            /// 验证当文件读取失败时，错误信息包含文件路径
+            #[test]
+            fn prop_read_error_contains_path(
+                filename in "[a-zA-Z0-9_]{5,15}\\.md",
+            ) {
+                let rt = tokio::runtime::Runtime::new().unwrap();
+
+                let invalid_path = format!("/invalid_root_12345/{}", filename);
+                let result = rt.block_on(read_file(invalid_path.clone()));
+                
+                prop_assert!(result.is_err(), "读取无效路径应该返回错误");
+                
+                let err_msg = result.unwrap_err();
+                prop_assert!(
+                    err_msg.contains(&invalid_path) || err_msg.contains(&filename),
+                    "错误信息应该包含文件路径，实际: {}",
+                    err_msg
+                );
+            }
+        }
+
+        // ===== 属性 27.7: 连续写入失败的一致性 =====
+        // 多次写入失败不应该影响文件状态
+        proptest! {
+            /// **Validates: Requirements 11.2**
+            /// 属性 27.7: 连续写入失败的一致性
+            ///
+            /// 验证多次写入失败不会累积影响，文件状态保持一致
+            #[test]
+            fn prop_consecutive_write_failures_consistency(
+                original_content in markdown_content_strategy(),
+                attempts in prop::collection::vec(arbitrary_content_strategy(), 3..=5),
+            ) {
+                let dir = create_temp_dir();
+                let file_path = dir.path().join("consecutive_test.md");
+                let path_str = file_path.to_string_lossy().to_string();
+
+                let rt = tokio::runtime::Runtime::new().unwrap();
+
+                // 步骤 1: 创建原始文件
+                rt.block_on(write_file(path_str.clone(), original_content.clone()))
+                    .unwrap();
+
+                // 步骤 2: 设置为只读
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let mut perms = fs::metadata(&file_path).unwrap().permissions();
+                    perms.set_mode(0o444);
+                    fs::set_permissions(&file_path, perms).unwrap();
+                }
+
+                #[cfg(windows)]
+                {
+                    let mut perms = fs::metadata(&file_path).unwrap().permissions();
+                    perms.set_readonly(true);
+                    fs::set_permissions(&file_path, perms).unwrap();
+                }
+
+                // 步骤 3: 多次尝试写入（都应该失败）
+                for new_content in &attempts {
+                    let result = rt.block_on(write_file(path_str.clone(), new_content.clone()));
+                    prop_assert!(result.is_err(), "写入只读文件应该失败");
+                }
+
+                // 步骤 4: 恢复权限
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let mut perms = fs::metadata(&file_path).unwrap().permissions();
+                    perms.set_mode(0o644);
+                    fs::set_permissions(&file_path, perms).unwrap();
+                }
+
+                #[cfg(windows)]
+                {
+                    let mut perms = fs::metadata(&file_path).unwrap().permissions();
+                    perms.set_readonly(false);
+                    fs::set_permissions(&file_path, perms).unwrap();
+                }
+
+                // 步骤 5: 验证原文件内容未被修改
+                let current_content = rt.block_on(read_file(path_str)).unwrap();
+                prop_assert_eq!(
+                    &current_content, &original_content,
+                    "多次写入失败后原文件内容必须保持不变"
+                );
+            }
+        }
+
+        // ===== 属性 27.8: 写入后立即读取的一致性 =====
+        // 验证写入成功后立即读取能得到正确的内容
+        proptest! {
+            /// **Validates: Requirements 2.3, 11.2**
+            /// 属性 27.8: 写入后立即读取的一致性
+            ///
+            /// 验证文件写入成功后，立即读取能够得到刚写入的内容，
+            /// 确保写入操作的可靠性
+            #[test]
+            fn prop_write_then_read_consistency(
+                content in markdown_content_strategy(),
+            ) {
+                let dir = create_temp_dir();
+                let file_path = dir.path().join("write_read_test.md");
+                let path_str = file_path.to_string_lossy().to_string();
+
+                let rt = tokio::runtime::Runtime::new().unwrap();
+
+                // 步骤 1: 写入内容
+                let write_result = rt.block_on(write_file(path_str.clone(), content.clone()));
+                prop_assert!(write_result.is_ok(), "写入应该成功");
+
+                // 步骤 2: 立即读取
+                let read_result = rt.block_on(read_file(path_str));
+                prop_assert!(read_result.is_ok(), "读取应该成功");
+
+                // 步骤 3: 验证内容一致性
+                let read_content = read_result.unwrap();
+                prop_assert_eq!(
+                    &read_content, &content,
+                    "写入后立即读取的内容必须与写入的内容一致"
+                );
+            }
+        }
+    }
 }
