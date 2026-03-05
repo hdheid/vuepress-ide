@@ -575,6 +575,21 @@
   }
 
   /**
+   * 处理重新加载文件
+   * 需求 9.3: 用户选择重新加载文件
+   */
+  const handleReloadFile = async () => {
+    const success = await editorStore.reloadFile()
+    if (success && editorInstance) {
+      // 重新加载成功后，更新编辑器内容
+      setEditorContent(editorStore.content)
+      // 重置光标到文件开头
+      editorInstance.setPosition({ lineNumber: 1, column: 1 })
+      editorInstance.focus()
+    }
+  }
+
+  /**
    * 暴露方法供父组件调用
    */
   defineExpose({
@@ -724,6 +739,52 @@
       <span class="error-text">打开文件失败: {{ editorStore.loadError }}</span>
     </div>
 
+    <!--
+      需求 9.2, 9.3: 外部修改检测提示
+      当前打开的文件被外部修改时提示用户重新加载
+    -->
+    <div
+      v-if="editorStore.externalModificationDetected"
+      class="error-banner error-banner--external"
+      role="alert"
+    >
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        width="14"
+        height="14"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        class="error-icon"
+      >
+        <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+        <line x1="12" y1="9" x2="12" y2="13" />
+        <line x1="12" y1="17" x2="12.01" y2="17" />
+      </svg>
+      <span class="error-text">
+        <!-- 需求 9.4: 区分冲突和普通外部修改 -->
+        <template v-if="editorStore.isDirty">
+          文件冲突: 此文件已被外部程序修改，但您在编辑器中也有未保存的更改。
+        </template>
+        <template v-else>
+          此文件已被外部程序修改。
+        </template>
+      </span>
+      <button class="error-action-btn" title="重新加载文件" @click="handleReloadFile">
+        重新加载
+      </button>
+      <button
+        class="error-close-btn"
+        title="保留当前内容"
+        @click="editorStore.dismissExternalModification()"
+      >
+        ✕
+      </button>
+    </div>
+
     <!-- 编辑器容器 -->
     <div ref="editorContainer" class="editor-container" role="region" aria-label="代码编辑器" />
   </div>
@@ -837,6 +898,13 @@
     background-color: var(--warn-banner-bg, #fff8f0);
     border-bottom: 1px solid var(--warn-banner-border, #ffe0c0);
     color: var(--warn-banner-text, #a06020);
+  }
+
+  /* 外部修改横幅 - 蓝色信息 */
+  .error-banner--external {
+    background-color: var(--info-banner-bg, #f0f8ff);
+    border-bottom: 1px solid var(--info-banner-border, #c0d8ff);
+    color: var(--info-banner-text, #2060a0);
   }
 
   /* 错误图标 */

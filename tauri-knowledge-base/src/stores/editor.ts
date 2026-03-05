@@ -75,6 +75,12 @@ export const useEditorStore = defineStore('editor', () => {
   const loadError = ref<string | null>(null)
   /** 撤销/重做状态（由 Monaco Editor 实例同步） */
   const undoRedoState = ref<UndoRedoState>({ canUndo: false, canRedo: false })
+  /** 文件外部修改检测状态 */
+  const externalModificationDetected = ref(false)
+  /** 外部修改的文件路径 */
+  const externalModifiedPath = ref<string | null>(null)
+  /** 文件监听取消函数 */
+  let fileWatchUnlisten: (() => void) | null = null
 
   // ============================================================
   // 计算属性
@@ -133,9 +139,13 @@ export const useEditorStore = defineStore('editor', () => {
     isDirty.value = false
     saveError.value = null
     loadError.value = null
+    externalModificationDetected.value = false
+    externalModifiedPath.value = null
     // 重置撤销/重做状态（新文件加载后由 Monaco 重新同步）
     undoRedoState.value = { canUndo: false, canRedo: false }
     updateStats()
+    // 开始监听当前文件的外部修改
+    startWatchingCurrentFile()
   }
 
   /**
@@ -282,6 +292,7 @@ export const useEditorStore = defineStore('editor', () => {
    * 重置所有编辑器状态
    */
   const closeFile = () => {
+    stopWatchingCurrentFile()
     currentFile.value = null
     content.value = ''
     originalContent.value = ''
@@ -292,6 +303,8 @@ export const useEditorStore = defineStore('editor', () => {
     saveError.value = null
     loadError.value = null
     undoRedoState.value = { canUndo: false, canRedo: false }
+    externalModificationDetected.value = false
+    externalModifiedPath.value = null
   }
 
   /**
@@ -375,6 +388,124 @@ export const useEditorStore = defineStore('editor', () => {
     saveError.value = null
     loadError.value = null
     updateStats()
+    // 开始监听当前文件的外部修改
+    startWatchingCurrentFile()
+  }
+
+  // ============================================================
+  // 外部修改检测
+  // 需求 9.2: 监听当前打开文件的外部修改
+  // 需求 9.3: 提示用户重新加载文件
+  // ============================================================
+
+  /**
+   * 开始监听当前打开文件的外部修改
+   * 当文件被外部程序修改时，检测并提示用户重新加载
+   *
+   * 需求 9.2: 当前打开的文件被外部修改时检测到更改
+   */
+  const startWatchingCurrentFile = async () => {
+    // 先停止之前的监听
+    stopWatchingCurrentFile()
+
+    if (!currentFile.value) return
+
+    try {
+      // 监听文件变化事件
+      fileWatchUnlisten = await FileService.onFileChanged((event) => {
+        // 检查变化的文件是否包含当前打开的文件
+        if (!currentFile.value) return
+
+        const currentPath = currentFile.value.path
+        const isCurrentFileModified = event.paths.some((path) => path === currentPath)
+
+        if (isCurrentFileModified && event.kind === 'modify') {
+          // 当前文件被外部修改
+          handleExternalModification()
+        }
+      })
+    } catch (err) {
+      console.warn('启动文件监听失败:', err)
+    }
+  }
+
+  /**
+   * 停止监听当前文件的外部修改
+   */
+  const stopWatchingCurrentFile = () => {
+    if (fileWatchUnlisten) {
+      fileWatchUnlisten()
+      fileWatchUnlisten = null
+    }
+  }
+
+  /**
+   * 处理外部修改检测
+   * 当检测到当前文件被外部修改时调用
+   *
+   * 需求 9.2: 检测到外部修改
+   * 需求 9.3: 提示用户重新加载文件
+   * 需求 9.4: 检测本地和外部同时修改（冲突）
+   */
+  const handleExternalModification = () => {
+    if (!currentFile.value) return
+
+    // 需求 9.4: 检测冲突 - 如果本地也有未保存的修改，这是一个冲突场景
+    if (isDirty.value) {
+      // 冲突：本地和外部都有修改
+      externalModificationDetected.value = true
+      externalModifiedPath.value = currentFile.value.path
+      // 记录警告日志
+      ErrorLogService.warn(
+        'editor',
+        `文件冲突: ${currentFile.value.path}`,
+        '文件在编辑器中有未保存的修改，同时被外部程序修改'
+      )
+    } else {
+      // 无冲突：本地没有修改，可以安全提示重新加载
+      externalModificationDetected.value = true
+      externalModifiedPath.value = currentFile.value.path
+    }
+  }
+
+  /**
+   * 重新加载当前文件（从磁盘）
+   * 用户确认重新加载后调用
+   *
+   * 需求 9.3: 用户选择重新加载文件
+   *
+   * @returns 是否成功重新加载
+   */
+  const reloadFile = async (): Promise<boolean> => {
+    if (!currentFile.value) return false
+
+    try {
+      const fileContent = await FileService.readFile(currentFile.value.path)
+      // 重新加载文件内容
+      content.value = fileContent
+      originalContent.value = fileContent
+      isDirty.value = false
+      externalModificationDetected.value = false
+      externalModifiedPath.value = null
+      saveError.value = null
+      loadError.value = null
+      updateStats()
+      return true
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '重新加载文件失败'
+      loadError.value = msg
+      await ErrorLogService.error('editor', `重新加载文件失败: ${currentFile.value.path}`, msg)
+      return false
+    }
+  }
+
+  /**
+   * 忽略外部修改提示
+   * 用户选择保留当前编辑器内容时调用
+   */
+  const dismissExternalModification = () => {
+    externalModificationDetected.value = false
+    externalModifiedPath.value = null
   }
 
   return {
@@ -390,6 +521,8 @@ export const useEditorStore = defineStore('editor', () => {
     saveError,
     loadError,
     undoRedoState,
+    externalModificationDetected,
+    externalModifiedPath,
     // 计算属性
     hasFile,
     fileName,
@@ -410,5 +543,8 @@ export const useEditorStore = defineStore('editor', () => {
     saveRecoverySnapshot,
     checkRecovery,
     applyRecovery,
+    // 外部修改检测
+    reloadFile,
+    dismissExternalModification,
   }
 })
