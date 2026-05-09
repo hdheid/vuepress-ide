@@ -1,42 +1,50 @@
-# 依赖
+# ===== 依赖 =====
 node_modules/
 pnpm-lock.yaml
 package-lock.json
 yarn.lock
 
-# 构建输出
+# ===== 构建输出 =====
 dist/
 build/
 *.tsbuildinfo
 
-# IDE
+# ===== Tauri / Rust 产物 =====
+tauri-knowledge-base/src-tauri/target/
+tauri-knowledge-base/target/
+
+# ===== IDE 与编辑器 =====
 .vscode/
 .idea/
 *.swp
 *.swo
 *~
-.DS_Store
 
-# 环境变量
+# ===== AI / 智能体工具的本地元数据（不纳入版本管理）=====
+# Kiro 规格、hooks、设置等
+.kiro/
+# Codex 技能及本地数据
+.codex/
+# Claude / Cursor 等其他常见 AI 工具的本地配置（按需启用）
+# .claude/
+# .cursor/
+
+# ===== 环境变量 =====
 .env
 .env.local
 .env.*.local
 
-# 日志
+# ===== 日志 =====
 *.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
-# Tauri 相关
-tauri-knowledge-base/src-tauri/target/
-tauri-knowledge-base/target/
-
-# 临时文件
+# ===== 临时文件 =====
 *.tmp
 .cache/
 
-# OS 文件
-Thumbs.db
+# ===== 操作系统文件 =====
 .DS_Store
+Thumbs.db
