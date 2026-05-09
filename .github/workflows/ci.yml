@@ -1,0 +1,180 @@
+# -----------------------------------------------------------------------------
+# 持续集成（CI）工作流
+# -----------------------------------------------------------------------------
+# 该工作流在以下事件触发时执行：
+#   - 推送（push）到 main / master / develop 等主干分支
+#   - 创建或更新 Pull Request
+#
+# 主要任务：
+#   1. 前端 Lint（ESLint / Prettier）
+#   2. 前端构建（vue-tsc + vite build）
+#   3. Rust 静态检查（cargo check）
+#   4. Rust 单元/属性测试（cargo test）
+#
+# 说明：
+#   - 项目的 Tauri 源码位于仓库子目录 `tauri-knowledge-base/`，因此大部分步骤
+#     通过 `working-directory` 切换到该目录执行。
+#   - 使用 pnpm 作为包管理器，Node.js 版本固定为 20 LTS。
+#   - 缓存 pnpm store 与 Cargo registry / target，显著加速后续构建。
+# -----------------------------------------------------------------------------
+
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - master
+      - develop
+  pull_request:
+    branches:
+      - main
+      - master
+      - develop
+  # 允许在 Actions 页面手动触发，便于调试
+  workflow_dispatch:
+
+# 同一引用（分支/PR）只保留一次运行，避免资源浪费
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# 工作流级别的默认环境变量
+env:
+  # Tauri 子项目所在目录（相对于仓库根目录）
+  TAURI_APP_DIR: tauri-knowledge-base
+  # 关闭 Cargo 的增量编译，CI 上使用缓存反而更快更稳定
+  CARGO_INCREMENTAL: "0"
+  # 让 Cargo 的错误输出更友好
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 前端任务：Lint + 构建
+  # ---------------------------------------------------------------------------
+  frontend:
+    name: 前端 Lint 与构建
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        # defaults.run.working-directory 不支持表达式与 context，因此此处使用字面量路径
+        working-directory: tauri-knowledge-base
+    steps:
+      - name: 拉取代码
+        uses: actions/checkout@v4
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+          run_install: false
+
+      - name: 设置 Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          # 自动缓存 pnpm store，依据 lock 文件路径识别
+          cache: pnpm
+          cache-dependency-path: ${{ env.TAURI_APP_DIR }}/pnpm-lock.yaml
+
+      - name: 安装前端依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 运行 ESLint
+        run: pnpm lint
+
+      - name: 检查 Prettier 格式
+        run: pnpm format:check
+
+      - name: 前端构建（vue-tsc + vite）
+        run: pnpm build
+
+      - name: 上传前端构建产物（可选，仅主分支保留）
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: ${{ env.TAURI_APP_DIR }}/dist
+          retention-days: 7
+
+  # ---------------------------------------------------------------------------
+  # 后端任务：Rust 静态检查 + 测试
+  # ---------------------------------------------------------------------------
+  backend:
+    name: Rust 静态检查与测试（${{ matrix.os }}）
+    # fail-fast 保持默认 true：任一矩阵失败立即停止其它任务
+    strategy:
+      fail-fast: true
+      matrix:
+        # 至少包含 Windows（项目目标平台之一）；Ubuntu 作为最廉价的冒烟检查
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: 拉取代码
+        uses: actions/checkout@v4
+
+      # ----------------------- 系统依赖（仅 Linux 需要） -----------------------
+      - name: 安装 Linux 系统依赖（Tauri/WebKit）
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev
+
+      # ----------------------- Rust 工具链 -----------------------
+      - name: 安装 Rust 工具链（stable + clippy/rustfmt）
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: 缓存 Cargo registry / target
+        uses: Swatinem/rust-cache@v2
+        with:
+          # 指定 Cargo 工作目录以便生成准确的缓存键
+          workspaces: ${{ env.TAURI_APP_DIR }}/src-tauri -> target
+          # 在缓存键中加入 OS，避免跨平台复用
+          key: ${{ matrix.os }}
+
+      # ----------------------- 前端构建（Tauri 需要 dist/ 目录） -----------------------
+      # tauri.conf.json 中 `frontendDist: "../dist"` 依赖前端产物才能让 Rust
+      # 编译阶段的 tauri-build 正常运行（会尝试读取前端 index.html 等）。
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+          run_install: false
+
+      - name: 设置 Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+          cache-dependency-path: ${{ env.TAURI_APP_DIR }}/pnpm-lock.yaml
+
+      - name: 安装前端依赖
+        working-directory: ${{ env.TAURI_APP_DIR }}
+        run: pnpm install --frozen-lockfile
+
+      - name: 构建前端产物
+        working-directory: ${{ env.TAURI_APP_DIR }}
+        run: pnpm build
+
+      # ----------------------- Rust 静态检查 + 测试 -----------------------
+      - name: Cargo check
+        working-directory: ${{ env.TAURI_APP_DIR }}/src-tauri
+        run: cargo check --all-targets --locked
+
+      - name: Cargo test（含属性测试）
+        working-directory: ${{ env.TAURI_APP_DIR }}/src-tauri
+        # 属性测试可能较慢，使用 --release 会再次全量编译反而更慢，这里保持 debug
+        run: cargo test --all-targets --locked -- --nocapture

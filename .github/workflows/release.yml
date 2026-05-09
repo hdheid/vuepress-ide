@@ -1,0 +1,245 @@
+# -----------------------------------------------------------------------------
+# 发布（Release）工作流
+# -----------------------------------------------------------------------------
+# 该工作流在以下事件触发时执行：
+#   - 推送形如 `v1.2.3` 的 Git tag（推荐方式）
+#   - 在 Actions 页面手动触发（workflow_dispatch），可输入版本号用于测试
+#
+# 主要任务：
+#   1. 使用矩阵（matrix）在 Windows、macOS（Intel + Apple Silicon）、Linux
+#      上分别调用 `tauri-apps/tauri-action` 完成打包
+#   2. 自动创建 GitHub Release 并上传各平台安装包
+#
+# 说明：
+#   - 代码签名证书在当前项目中未配置，以注释方式保留占位。签名正式启用后，
+#     请在仓库 Settings → Secrets 中添加对应的凭据，并取消相关 env 的注释。
+#   - 不要在此工作流中直接向 `main/master` 推送或覆盖 tag；发布前请先确认
+#     CHANGELOG 与版本号。
+# -----------------------------------------------------------------------------
+
+name: Release
+
+on:
+  push:
+    tags:
+      # 语义化版本 tag，例如 v0.1.0、v1.2.3、v1.2.3-rc.1
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "用于创建 Release 的 tag 名称（例如 v0.1.0）"
+        required: true
+        default: "v0.0.0-dryrun"
+      prerelease:
+        description: "是否标记为预发布版本"
+        required: false
+        default: "true"
+
+# Release 工作流需要写入 Release 产物的权限
+permissions:
+  contents: write
+
+env:
+  # Tauri 子项目所在目录（相对于仓库根目录）
+  TAURI_APP_DIR: tauri-knowledge-base
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1. 创建 Draft Release：先在 GitHub 上建立一个草稿 Release，随后的矩阵
+  #    任务会把各平台的产物上传到这个 Release 上，最后统一发布。
+  # ---------------------------------------------------------------------------
+  create-release:
+    name: 创建 Draft Release
+    runs-on: ubuntu-latest
+    outputs:
+      release_id: ${{ steps.create.outputs.result }}
+      release_tag: ${{ steps.resolve-tag.outputs.tag }}
+    steps:
+      - name: 拉取代码
+        uses: actions/checkout@v4
+
+      - name: 解析 Release 使用的 tag 名称
+        id: resolve-tag
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=${{ inputs.tag_name }}" >> "$GITHUB_OUTPUT"
+          else
+            # push tag 场景下直接使用 ref_name（形如 v0.1.0）
+            echo "tag=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 创建 GitHub Draft Release
+        id: create
+        uses: actions/github-script@v7
+        env:
+          RELEASE_TAG: ${{ steps.resolve-tag.outputs.tag }}
+          IS_PRERELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.prerelease || 'false' }}
+        with:
+          # 使用字符串编码，避免 release id 被 JSON.stringify 成带引号的形式
+          result-encoding: string
+          script: |
+            const tag = process.env.RELEASE_TAG;
+            const prerelease = process.env.IS_PRERELEASE === 'true';
+            const { data } = await github.rest.repos.createRelease({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              tag_name: tag,
+              name: `Tauri 知识库管理器 ${tag}`,
+              body: [
+                '## 变更内容',
+                '',
+                '<!-- 请在发布前补充 CHANGELOG，或通过 CI 自动生成 -->',
+                '',
+                '## 下载',
+                '',
+                '- Windows：`.msi` / `.exe` 安装包',
+                '- macOS：`.dmg`（Intel / Apple Silicon）',
+                '- Linux：`.AppImage` / `.deb`',
+                '',
+                '> 首次运行如被系统拦截，请参考 README 中的代码签名/安全说明。',
+              ].join('\n'),
+              draft: true,
+              prerelease,
+            });
+            return String(data.id);
+
+  # ---------------------------------------------------------------------------
+  # 2. 多平台矩阵构建：调用 tauri-action 构建并上传到 Draft Release
+  # ---------------------------------------------------------------------------
+  build-tauri:
+    name: 构建 Tauri 应用（${{ matrix.platform.name }}）
+    needs: create-release
+    strategy:
+      # 一个平台失败不影响其它平台继续出包，方便部分平台紧急出版本
+      fail-fast: false
+      matrix:
+        platform:
+          - name: windows-x86_64
+            os: windows-latest
+            args: ""
+          - name: macos-aarch64
+            os: macos-latest
+            # Apple Silicon
+            args: "--target aarch64-apple-darwin"
+          - name: macos-x86_64
+            os: macos-13
+            # Intel
+            args: "--target x86_64-apple-darwin"
+          - name: linux-x86_64
+            os: ubuntu-22.04
+            args: ""
+    runs-on: ${{ matrix.platform.os }}
+    steps:
+      - name: 拉取代码
+        uses: actions/checkout@v4
+
+      # ----------------------- Linux 系统依赖 -----------------------
+      - name: 安装 Linux 系统依赖（Tauri/WebKit）
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev
+
+      # ----------------------- Rust 工具链 -----------------------
+      - name: 安装 Rust 工具链（stable）
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          # macOS 需要同时具备两种目标架构的工具链
+          targets: ${{ matrix.platform.os == 'macos-latest' && 'aarch64-apple-darwin' || matrix.platform.os == 'macos-13' && 'x86_64-apple-darwin' || '' }}
+
+      - name: 缓存 Cargo registry / target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ env.TAURI_APP_DIR }}/src-tauri -> target
+          key: release-${{ matrix.platform.name }}
+
+      # ----------------------- 前端工具链 -----------------------
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+          run_install: false
+
+      - name: 设置 Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+          cache-dependency-path: ${{ env.TAURI_APP_DIR }}/pnpm-lock.yaml
+
+      - name: 安装前端依赖
+        working-directory: ${{ env.TAURI_APP_DIR }}
+        run: pnpm install --frozen-lockfile
+
+      # ----------------------- 调用 tauri-action 进行打包 -----------------------
+      # 参考：https://github.com/tauri-apps/tauri-action
+      - name: 构建 Tauri 应用并上传产物
+        uses: tauri-apps/tauri-action@v0
+        env:
+          # GitHub Release 发布所需 token，由 Actions 自动注入，无需手动配置
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # -----------------------------------------------------------------
+          # 代码签名占位（当前项目尚未启用，保留注释以便启用时使用）
+          # -----------------------------------------------------------------
+          # Windows 代码签名（可选）：
+          #   TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.WINDOWS_CERT_BASE64 }}
+          #   TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          #
+          # macOS 代码签名与公证（可选）：
+          #   APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          #   APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          #   APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          #   APPLE_ID: ${{ secrets.APPLE_ID }}
+          #   APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          #   APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          #
+          # Tauri 更新器签名（可选，启用自动更新时需要）：
+          #   TAURI_SIGNING_PUBLIC_KEY: ${{ secrets.TAURI_SIGNING_PUBLIC_KEY }}
+          #   TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          #   TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          # 指定 Tauri 项目所在目录，避免在仓库根目录下查找 src-tauri
+          projectPath: ${{ env.TAURI_APP_DIR }}
+          # 上传到上一步创建的 Draft Release（提供了 releaseId 后，tauri-action
+          # 会将产物直接 append 到对应 release，不会重复创建）
+          releaseId: ${{ needs.create-release.outputs.release_id }}
+          # 由 tauri-action 调用 `pnpm tauri build <args>`
+          args: ${{ matrix.platform.args }}
+          # 保持 Draft 状态，所有矩阵任务完成后由 publish-release 统一转正
+          releaseDraft: true
+          includeDebug: false
+          includeRelease: true
+
+  # ---------------------------------------------------------------------------
+  # 3. 发布 Release：所有矩阵任务完成后，把 Draft 转正为正式 Release
+  # ---------------------------------------------------------------------------
+  publish-release:
+    name: 发布 Release
+    needs: [create-release, build-tauri]
+    runs-on: ubuntu-latest
+    steps:
+      - name: 将 Draft Release 转为正式 Release
+        uses: actions/github-script@v7
+        env:
+          RELEASE_ID: ${{ needs.create-release.outputs.release_id }}
+        with:
+          script: |
+            const release_id = Number(process.env.RELEASE_ID);
+            await github.rest.repos.updateRelease({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              release_id,
+              draft: false,
+            });

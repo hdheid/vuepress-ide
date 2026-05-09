@@ -1,8 +1,14 @@
 [package]
 name = "tauri-knowledge-base"
 version = "0.1.0"
-description = "A Tauri App"
-authors = ["you"]
+description = "基于 Tauri 2 的 VuePress 知识库一体化编辑器，支持编辑、预览、Git 与 Theme Plume 配置管理。"
+authors = ["liuhao <haoliu@xiaoe-tech.com>"]
+license = "MIT"
+repository = "https://github.com/liuhao/vuepress-ide"
+homepage = "https://github.com/liuhao/vuepress-ide"
+readme = "../README.md"
+keywords = ["tauri", "vuepress", "markdown", "editor", "plume"]
+categories = ["gui", "development-tools"]
 edition = "2021"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html

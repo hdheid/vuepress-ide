@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "tauri-knowledge-base",
+  "productName": "Tauri 知识库管理器",
   "version": "0.1.0",
   "identifier": "com.liuhao.tauri-knowledge-base",
   "build": {
@@ -12,9 +12,14 @@
   "app": {
     "windows": [
       {
-        "title": "tauri-knowledge-base",
-        "width": 800,
-        "height": 600
+        "title": "Tauri 知识库管理器",
+        "width": 1280,
+        "height": 800,
+        "minWidth": 960,
+        "minHeight": 600,
+        "resizable": true,
+        "fullscreen": false,
+        "center": true
       }
     ],
     "security": {
@@ -24,12 +29,43 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "category": "DeveloperTool",
+    "shortDescription": "基于 Tauri 的 VuePress 知识库一体化编辑器",
+    "longDescription": "Tauri 知识库管理器为 VuePress（Theme Plume）提供一体化的文档编辑、实时预览、Git 发布与配置管理能力，将“写文档 → 看效果 → 提交发布”的流程集中在一个桌面窗口中完成。",
+    "copyright": "Copyright © 2025 liuhao",
+    "license": "MIT",
+    "publisher": "liuhao",
+    "homepage": "https://github.com/liuhao/vuepress-ide",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "resources": [],
+    "externalBin": [],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      },
+      "nsis": {
+        "installMode": "perMachine",
+        "languages": ["SimpChinese", "English"],
+        "displayLanguageSelector": true
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "10.15",
+      "entitlements": null,
+      "exceptionDomain": "",
+      "signingIdentity": null,
+      "providerShortName": null
+    },
+    "linux": {
+      "deb": {
+        "depends": []
+      }
+    }
   }
 }

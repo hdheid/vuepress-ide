@@ -454,3 +454,58 @@ tauri-plugin-process = "2"
 - Node.js 未安装对话框
 - 状态栏显示环境信息
 - 深色模式下的 UI
+
+
+---
+
+## 任务 27.2: 配置应用打包 ✅
+
+### 完成内容
+
+1. **完善 `src-tauri/tauri.conf.json` 打包配置**
+   - 将 `productName` 与主窗口 `title` 统一为“Tauri 知识库管理器”（中文产品名，用户可见）
+   - 保留已有 `identifier: com.liuhao.tauri-knowledge-base`
+   - 主窗口：调大默认尺寸到 1280x800，新增 `minWidth/minHeight`、`resizable`、`center` 等合理默认
+   - `bundle` 部分补齐：
+     - `category: "DeveloperTool"`（跨平台分类）
+     - `shortDescription` / `longDescription`（简短/详细描述，中文）
+     - `copyright`、`license: MIT`、`publisher`、`homepage`
+     - `targets: "all"`（由 tauri CLI 根据当前平台自动选择 Windows `msi/nsis`、macOS `app/dmg`、Linux `deb/appimage/rpm`）
+     - `icon` 数组复用现有的 `icons/` 资源（32x32.png、128x128.png、128x128@2x.png、icon.icns、icon.ico）
+   - 各平台定制：
+     - Windows：`webviewInstallMode: downloadBootstrapper`；`nsis` 选用 `perMachine` 安装模式并启用中英双语（`SimpChinese`、`English`）
+     - macOS：`minimumSystemVersion: 10.15`；签名字段留空（`signingIdentity: null`），需在有证书时补充
+     - Linux：`deb.depends` 留空列表，按需补充系统依赖
+   - 未设置签名证书（本地无证书），`macOS.signingIdentity` 保持 `null`，Windows 也未启用代码签名。发布前如需分发签名包，需补充证书与签名配置。
+
+2. **同步 `src-tauri/Cargo.toml` 元数据**
+   - `description` 改为中文的真实描述，与 Tauri 配置一致
+   - `authors` 改为 `liuhao <haoliu@xiaoe-tech.com>`
+   - 新增 `license = "MIT"`、`repository`、`homepage`、`readme`、`keywords`、`categories`
+   - 保留原有 `[lib]`、`[dependencies]`、`[dev-dependencies]` 不变
+
+3. **图标资源**
+   - 复用项目已有的 `src-tauri/icons/` 目录，Windows (`icon.ico`)、macOS (`icon.icns`)、Linux (`32x32.png` / `128x128.png` / `128x128@2x.png`) 全部齐备
+   - 未执行 `tauri icon` 重新生成，避免覆盖已有设计
+
+### 验证结果
+
+| 步骤 | 命令 | 结果 |
+| --- | --- | --- |
+| 前端构建 | `pnpm build`（在 `tauri-knowledge-base/`） | ✅ 成功，生成 `dist/` 产物，耗时约 45s |
+| Rust 静态检查 | `cargo check`（在 `src-tauri/`） | ✅ `Finished dev profile`，Exit 0（仅保留既有 dead_code 警告） |
+| 跨平台完整打包 | `pnpm tauri build` / `cargo build --release` | ⏸ 受环境编译耗时限制未执行；已确认配置在 schema 层面合法、前端+Rust 编译均通过 |
+
+> 说明：`pnpm tauri build` 在当前环境下需要数分钟以上的全量 release 构建，并会被 PowerShell 的 `pnpm.ps1` 的 stderr 提示干扰终端输出。按任务要求已以 `pnpm build` 与 `cargo check` 作为最低验证证据；实际分发前应在目标平台执行一次完整 `tauri build`，并在 Windows/macOS 配置代码签名证书。
+
+### 满足的需求
+
+- ✅ 配置 Tauri 打包选项（bundle 全字段补齐）
+- ✅ 设置应用图标和元数据（复用现有图标、完善 productName/版权等）
+- ✅ 最低限度的打包验证（前端构建 + cargo check）
+
+### 文件清单
+
+1. `src-tauri/tauri.conf.json` - 打包配置（更新）
+2. `src-tauri/Cargo.toml` - Crate 元数据（更新）
+
