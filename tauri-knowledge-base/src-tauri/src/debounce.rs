@@ -121,6 +121,84 @@ pub fn debounce_reduction_rate(total_events: usize, executed_events: usize) -> f
     1.0 - (executed_events as f64 / total_events as f64)
 }
 
+/// 模拟"防抖 + 最大等待上界"函数的行为
+///
+/// 与纯防抖不同，这种策略给定一个最大等待时间 `max_wait_ms`。
+/// 即使事件持续到达（导致 wait 计时器不断被重置），从"第一次触发"开始
+/// 累计等待超过 `max_wait_ms` 时也会强制执行一次。
+///
+/// 该语义与前端 `debounceWithMaxWait` 工具一致，主要用于预览导航：
+/// - 合并快速连续的切换请求
+/// - 但长时间持续的切换不会被无限推迟
+///
+/// # 参数
+/// - `events`: 按时间戳升序排列的事件列表
+/// - `wait_ms`: 单次静默期（毫秒）
+/// - `max_wait_ms`: 最大等待上界（毫秒），实际会取 max(wait_ms, max_wait_ms)
+///
+/// # 返回
+/// 实际会被执行的事件列表（每个事件附带其执行时间戳）
+pub fn simulate_debounce_with_max_wait(
+    events: &[DebouncedEvent],
+    wait_ms: u64,
+    max_wait_ms: u64,
+) -> Vec<(u64, &DebouncedEvent)> {
+    if events.is_empty() {
+        return Vec::new();
+    }
+
+    // max_wait 不小于 wait，否则退化为节流上界
+    let effective_max_wait = wait_ms.max(max_wait_ms);
+
+    let mut executed: Vec<(u64, &DebouncedEvent)> = Vec::new();
+    // 当前批次的起始时间（第一次触发的时间）
+    let mut batch_start: Option<u64> = None;
+    // 当前批次中最后一个事件的索引
+    let mut pending_idx: Option<usize> = None;
+
+    for (i, event) in events.iter().enumerate() {
+        match (batch_start, pending_idx) {
+            (None, _) => {
+                // 开启新批次
+                batch_start = Some(event.timestamp);
+                pending_idx = Some(i);
+            }
+            (Some(start), Some(prev_idx)) => {
+                let prev_event = &events[prev_idx];
+                let wait_expired = event.timestamp >= prev_event.timestamp + wait_ms;
+                let max_wait_expired = event.timestamp >= start + effective_max_wait;
+
+                if wait_expired || max_wait_expired {
+                    // 当前批次已触发执行，先结算批次
+                    // 执行时间 = min(最后一次事件时间 + wait, 批次起始时间 + max_wait)
+                    let wait_deadline = prev_event.timestamp + wait_ms;
+                    let max_wait_deadline = start + effective_max_wait;
+                    let exec_time = wait_deadline.min(max_wait_deadline);
+                    executed.push((exec_time, prev_event));
+                    // 开启新批次
+                    batch_start = Some(event.timestamp);
+                    pending_idx = Some(i);
+                } else {
+                    // 继续合并进当前批次（刷新最后一次事件）
+                    pending_idx = Some(i);
+                }
+            }
+            (Some(_), None) => unreachable!("pending_idx 必与 batch_start 同时存在"),
+        }
+    }
+
+    // 结算最后一个批次
+    if let (Some(start), Some(idx)) = (batch_start, pending_idx) {
+        let last_event = &events[idx];
+        let wait_deadline = last_event.timestamp + wait_ms;
+        let max_wait_deadline = start + effective_max_wait;
+        let exec_time = wait_deadline.min(max_wait_deadline);
+        executed.push((exec_time, last_event));
+    }
+
+    executed
+}
+
 // ============================================================
 // 属性 34: 防抖优化有效性 - 属性测试
 // 验证需求: 12.6（使用防抖技术优化预览更新频率）
@@ -554,6 +632,131 @@ mod tests {
                 "零延迟防抖应执行所有事件: 期望={}, 实际={}",
                 events.len(),
                 executed.len()
+            );
+        }
+    }
+
+    // ============================================================
+    // 属性 34.15 ~ 34.18: debounceWithMaxWait（防抖 + 节流上界）
+    // 这些属性验证"防抖 + 最大等待"组合体的核心语义，
+    // 确保预览更新优化既能合并连续事件（防抖性）
+    // 又不会在持续触发时无限推迟（节流上界）。
+    // ============================================================
+
+    // ===== 属性 34.15: 组合策略退化为防抖 =====
+    proptest! {
+        /// **Validates: Requirements 12.6**
+        /// 属性 34.15: maxWait 足够大时，组合策略等价于纯防抖
+        ///
+        /// 当 maxWait 远大于事件时间跨度时，节流上界永远不会触发，
+        /// 此时 debounceWithMaxWait 的执行结果数量应与纯 debounce 相同
+        #[test]
+        fn prop_debounce_with_max_wait_falls_back_to_debounce(
+            events in sorted_events_strategy(8),
+            wait_ms in 50u64..200,
+        ) {
+            prop_assume!(!events.is_empty());
+            // 取一个足够大的 max_wait，确保永远不会触发节流上界
+            let max_wait = 1_000_000u64;
+
+            let combined = simulate_debounce_with_max_wait(&events, wait_ms, max_wait);
+            let pure_debounce = simulate_debounce(&events, wait_ms);
+
+            prop_assert_eq!(
+                combined.len(),
+                pure_debounce.len(),
+                "maxWait 极大时，组合策略应等价于纯防抖"
+            );
+        }
+    }
+
+    // ===== 属性 34.16: 节流上界有效性 =====
+    proptest! {
+        /// **Validates: Requirements 12.6**
+        /// 属性 34.16: 相邻执行间隔不超过 max_wait + wait
+        ///
+        /// debounceWithMaxWait 的核心保证是：不会因为事件持续不断
+        /// 而无限推迟执行。因此任意相邻执行的时间间隔存在上界。
+        #[test]
+        fn prop_debounce_with_max_wait_bounded_gap(
+            events in dense_events_strategy(20, 30),
+            wait_ms in 100u64..300,
+            max_wait_ms in 500u64..1500,
+        ) {
+            prop_assume!(events.len() >= 2);
+            prop_assume!(max_wait_ms >= wait_ms);
+
+            let executed = simulate_debounce_with_max_wait(&events, wait_ms, max_wait_ms);
+
+            // 相邻执行的间隔上界 = max_wait + wait
+            // （max_wait 控制批次启动到执行的最长时间，wait 是下一批次的静默延迟）
+            let gap_upper_bound = max_wait_ms + wait_ms;
+            for window in executed.windows(2) {
+                let gap = window[1].0 - window[0].0;
+                prop_assert!(
+                    gap <= gap_upper_bound,
+                    "相邻执行间隔({})不应超过上界({}): wait={}, max_wait={}",
+                    gap,
+                    gap_upper_bound,
+                    wait_ms,
+                    max_wait_ms
+                );
+            }
+        }
+    }
+
+    // ===== 属性 34.17: 组合策略保留最后一个事件 =====
+    proptest! {
+        /// **Validates: Requirements 12.6**
+        /// 属性 34.17: 组合策略保留最后一个事件
+        ///
+        /// 与纯防抖一致，最终执行的事件必须是原始序列中的最后一个，
+        /// 保证用户最新的状态一定会被应用
+        #[test]
+        fn prop_debounce_with_max_wait_preserves_last_event(
+            events in sorted_events_strategy(15),
+            wait_ms in 10u64..200,
+            max_wait_ms in 200u64..1000,
+        ) {
+            prop_assume!(!events.is_empty());
+
+            let executed = simulate_debounce_with_max_wait(&events, wait_ms, max_wait_ms);
+            prop_assert!(!executed.is_empty());
+
+            let last_executed = executed.last().unwrap();
+            let last_original = events.last().unwrap();
+
+            prop_assert_eq!(
+                &last_executed.1.data,
+                &last_original.data,
+                "组合策略后最后执行的事件应是原始序列的最后一个"
+            );
+        }
+    }
+
+    // ===== 属性 34.18: 组合策略在密集事件下减少执行次数 =====
+    proptest! {
+        /// **Validates: Requirements 12.6**
+        /// 属性 34.18: 密集事件下组合策略仍能减少执行次数
+        ///
+        /// 在事件高频到达时，组合策略至少应与纯节流一样有效，
+        /// 即执行次数应小于等于原始事件数
+        #[test]
+        fn prop_debounce_with_max_wait_reduces_events(
+            events in dense_events_strategy(10, 20),
+            wait_ms in 50u64..200,
+            max_wait_ms in 300u64..1000,
+        ) {
+            prop_assume!(events.len() > 1);
+            prop_assume!(max_wait_ms >= wait_ms);
+
+            let executed = simulate_debounce_with_max_wait(&events, wait_ms, max_wait_ms);
+
+            prop_assert!(
+                executed.len() <= events.len(),
+                "组合策略执行次数({})不应超过原始事件数({})",
+                executed.len(),
+                events.len()
             );
         }
     }

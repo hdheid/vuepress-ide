@@ -113,13 +113,17 @@
   }
 
   /**
-   * 刷新 iframe 内容
+   * 刷新 iframe 内容（节流）
+   * 需求 12.6: 使用节流避免用户连点刷新按钮导致 iframe 反复重置
    */
-  const handleRefresh = () => {
+  const throttledRefresh = previewStore.createThrottledRefresher(() => {
     if (iframeRef.value && previewStore.previewUrl) {
       iframeRef.value.src = previewStore.previewUrl
       iframeLoaded.value = false
     }
+  })
+  const handleRefresh = () => {
+    throttledRefresh()
   }
 
   /**
@@ -201,6 +205,10 @@
   onBeforeUnmount(async () => {
     // 清理事件监听
     await previewStore.cleanupListeners()
+    // 取消任何待处理的预览导航与刷新，防止组件销毁后仍触发
+    // 需求 12.6: 生命周期结束时清理防抖/节流计时器
+    previewStore.cancelScheduledNavigate()
+    throttledRefresh.cancel()
     // 需求 3.6: 应用关闭时自动停止服务器
     // 组件卸载时停止服务器（如切换到欢迎界面）
     if (previewStore.isRunning || previewStore.isStarting) {

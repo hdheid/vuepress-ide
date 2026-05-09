@@ -15,7 +15,32 @@ import {
   type ServerStatePayload,
 } from '../services/devserver'
 import { ErrorLogService } from '../services/error-log'
+import { debounceWithMaxWait, throttle } from '../utils/debounce'
 import type { UnlistenFn } from '@tauri-apps/api/event'
+
+// ============================================================
+// 预览更新频率控制常量
+// 需求 12.6: 使用防抖技术优化预览更新频率
+// ============================================================
+
+/**
+ * 预览导航防抖延迟（毫秒）
+ * 在此时间内连续触发 scheduleNavigate 只会应用最后一次路径
+ */
+const NAVIGATE_DEBOUNCE_MS = 200
+
+/**
+ * 预览导航最大等待时间（毫秒）
+ * 即使用户持续高频切换，也保证 1 秒内至少会有一次预览刷新，
+ * 避免"一直输入就永远看不到更新"的坏情况
+ */
+const NAVIGATE_MAX_WAIT_MS = 1000
+
+/**
+ * iframe 手动刷新节流间隔（毫秒）
+ * 防止用户连点刷新按钮导致 iframe 反复重置
+ */
+const REFRESH_THROTTLE_MS = 500
 
 /** 服务器日志条目 */
 export interface ServerLogEntry {
@@ -302,13 +327,62 @@ export const usePreviewStore = defineStore('preview', () => {
   }
 
   /**
-   * 导航预览到指定路径
+   * 导航预览到指定路径（立即生效，不做频率控制）
    * 将 permalink 路径拼接到 serverUrl 上，触发 iframe 跳转
+   *
+   * 需求 12.6: 频率敏感的调用路径请使用 scheduleNavigate
    *
    * @param path - 目标路径，如 "/blog/be2rgtx2/"
    */
   const navigateTo = (path: string) => {
     currentPreviewPath.value = path
+  }
+
+  /**
+   * 节流式的预览导航入口
+   *
+   * 使用 debounceWithMaxWait（防抖 + 最大等待上界）合并高频切换：
+   * - 快速切换文件/快速修改 permalink 时，合并为一次 iframe 跳转，避免反复重载
+   * - 如果用户持续切换（超过 NAVIGATE_MAX_WAIT_MS），强制应用最新的路径，保证可见性
+   *
+   * 需求 12.6: 使用防抖技术优化预览更新频率
+   *
+   * @param path - 目标路径
+   */
+  const scheduleNavigate: (path: string) => void = debounceWithMaxWait(
+    (path: unknown) => {
+      currentPreviewPath.value = path as string
+    },
+    NAVIGATE_DEBOUNCE_MS,
+    NAVIGATE_MAX_WAIT_MS,
+  )
+
+  /**
+   * 立即应用待处理的预览导航（跳过防抖延迟）
+   * 用于用户显式点击刷新时确保最新状态被应用
+   */
+  const flushScheduledNavigate = () => {
+    ;(scheduleNavigate as unknown as { flush: () => void }).flush()
+  }
+
+  /**
+   * 取消任何待处理的预览导航
+   * 用于切换项目、卸载组件等场景，避免旧路径被延迟应用
+   */
+  const cancelScheduledNavigate = () => {
+    ;(scheduleNavigate as unknown as { cancel: () => void }).cancel()
+  }
+
+  /**
+   * 节流式的手动刷新请求器
+   *
+   * PreviewPane 可通过返回的函数订阅刷新事件，在节流窗口内
+   * 重复调用只会触发一次实际的 iframe 重载。
+   *
+   * 需求 12.6: 使用节流技术限制手动刷新频率
+   */
+  const createThrottledRefresher = (refreshFn: () => void) => {
+    return throttle(refreshFn, REFRESH_THROTTLE_MS)
   }
 
   /**
@@ -325,6 +399,9 @@ export const usePreviewStore = defineStore('preview', () => {
 
     // 清理事件监听
     await cleanupListeners()
+
+    // 取消任何待处理的预览导航，避免旧路径影响新项目
+    cancelScheduledNavigate()
 
     // 重置所有状态
     serverState.value = 'stopped'
@@ -363,6 +440,10 @@ export const usePreviewStore = defineStore('preview', () => {
     refreshStatus,
     clearLogs,
     navigateTo,
+    scheduleNavigate,
+    flushScheduledNavigate,
+    cancelScheduledNavigate,
+    createThrottledRefresher,
     reset,
     setupListeners,
     cleanupListeners,

@@ -133,11 +133,12 @@
 
     if (success) {
       // 解析 frontmatter 中的 permalink，自动导航预览面板
+      // 需求 12.6: 使用防抖+节流（scheduleNavigate）合并高频切换，避免 iframe 反复重载
       const name = editorStore.fileName
       if (name.endsWith('.md') || name.endsWith('.markdown')) {
         const permalink = extractPermalink(editorStore.content)
         if (permalink) {
-          previewStore.navigateTo(permalink)
+          previewStore.scheduleNavigate(permalink)
         }
       }
     }
