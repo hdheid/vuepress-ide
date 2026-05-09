@@ -15,6 +15,13 @@
   import { useThemeStore } from '../stores/theme'
   import { useConfigStore } from '../stores/config'
   import { debounce } from '../utils/debounce'
+  // 需求 12.4: 大文件性能优化配置
+  import {
+    classifyFileScale,
+    getPerformanceOptions,
+    getRecoveryDebounceMs,
+    type FileScale,
+  } from '../utils/editor-performance'
 
   // 编辑器 store
   const editorStore = useEditorStore()
@@ -35,13 +42,39 @@
   // ============================================================
   // 崩溃恢复防抖保存
   // 需求 11.3: 自动保存编辑器内容到本地存储
+  // 需求 12.4: 大文件下延长防抖间隔，减少频繁的全量磁盘写入
   // 在每次内容变化时防抖保存恢复快照，避免崩溃丢失数据
   // ============================================================
 
-  /** 防抖恢复快照保存（2 秒延迟，减少磁盘写入频率） */
-  const debouncedRecoverySave = debounce(() => {
+  /** 当前文件的规模等级（small/large/huge），根据内容长度动态判定 */
+  let currentFileScale: FileScale = 'small'
+
+  /**
+   * 当前生效的防抖恢复快照保存函数
+   * 大文件下会被重建为更长延迟的版本
+   */
+  let debouncedRecoverySave: (() => void) = debounce(() => {
     editorStore.saveRecoverySnapshot()
-  }, 2000)
+  }, getRecoveryDebounceMs('small'))
+
+  /**
+   * 触发防抖恢复快照保存
+   * 通过 wrapper 调用最新版本的 debounce 函数，确保文件切换后
+   * 使用的是新规模对应的防抖延迟
+   */
+  const triggerDebouncedRecoverySave = () => {
+    debouncedRecoverySave()
+  }
+
+  /**
+   * 根据文件规模重建防抖函数，使大文件使用更长的延迟
+   * 需求 12.4: 大文件降低恢复快照写入频率，避免频繁写磁盘造成卡顿
+   */
+  const rebuildRecoveryDebounce = (scale: FileScale) => {
+    debouncedRecoverySave = debounce(() => {
+      editorStore.saveRecoverySnapshot()
+    }, getRecoveryDebounceMs(scale))
+  }
 
   // ============================================================
   // 自动保存定时器
@@ -394,13 +427,41 @@
   }
 
   /**
+   * 根据当前文件内容的规模更新 Monaco Editor 的性能相关配置
+   *
+   * 需求 12.4: 支持打开和编辑最大 10MB 的 Markdown 文件
+   *
+   * 在文件初次加载和切换时调用，根据字符数动态启用/关闭：
+   * - 小地图、粘性滚动、括号对着色、缩进引导
+   * - 代码折叠、自动换行、空白符渲染、选中高亮
+   * - 光标平滑动画、平滑滚动、验证装饰
+   *
+   * 同时根据文件规模重建恢复快照的防抖函数，大文件下
+   * 使用更长的延迟以减少磁盘写入频率。
+   */
+  const applyPerformanceOptionsForContent = () => {
+    if (!editorInstance) return
+    const nextScale = classifyFileScale(editorStore.content.length)
+    if (nextScale === currentFileScale) return
+    currentFileScale = nextScale
+    editorInstance.updateOptions(getPerformanceOptions(nextScale))
+    rebuildRecoveryDebounce(nextScale)
+  }
+
+  /**
    * 初始化 Monaco Editor 实例
    */
   const initEditor = () => {
     if (!editorContainer.value) return
 
+    // 需求 12.4: 根据初始内容长度判定文件规模，选取对应的性能配置
+    currentFileScale = classifyFileScale(editorStore.content.length)
+    rebuildRecoveryDebounce(currentFileScale)
+    const perfOptions = getPerformanceOptions(currentFileScale)
+
     // 创建编辑器实例
     // 需求 10.3: 使用配置 store 中的字体大小和字体系列
+    // 需求 12.4: 合并大文件性能优化配置（位于末尾以覆盖默认值）
     editorInstance = monaco.editor.create(editorContainer.value, {
       value: editorStore.content,
       language: 'markdown',
@@ -408,20 +469,18 @@
       fontSize: configStore.config.editorFontSize || 14,
       fontFamily: configStore.config.editorFontFamily || "Consolas, 'Courier New', monospace",
       lineNumbers: 'on',
-      minimap: { enabled: true },
       wordWrap: 'on',
       automaticLayout: true,
       scrollBeyondLastLine: false,
       tabSize: 2,
       insertSpaces: true,
-      renderWhitespace: 'selection',
-      smoothScrolling: true,
       cursorBlinking: 'smooth',
-      cursorSmoothCaretAnimation: 'on',
       padding: { top: 8 },
       // 辅助功能
       accessibilitySupport: 'auto',
       ariaLabel: 'Markdown 编辑器',
+      // 大文件性能优化（覆盖上面的默认值，例如 minimap、smoothScrolling 等）
+      ...perfOptions,
     })
 
     // 需求 2.2: 监听内容变化，实时捕获输入内容
@@ -434,7 +493,8 @@
       // 需求 10.4: 内容变化后重置自动保存定时器（防抖）
       resetAutoSaveTimer()
       // 需求 11.3: 内容变化后防抖保存恢复快照，防止崩溃丢失数据
-      debouncedRecoverySave()
+      // 需求 12.4: 大文件使用更长的防抖间隔
+      triggerDebouncedRecoverySave()
     })
 
     // 监听光标位置变化，更新 store 中的光标位置
@@ -476,6 +536,8 @@
     () => {
       if (editorStore.hasFile) {
         setEditorContent(editorStore.content)
+        // 需求 12.4: 文件切换后根据新内容长度重新评估并应用性能配置
+        applyPerformanceOptionsForContent()
         // 重置光标到文件开头
         editorInstance?.setPosition({ lineNumber: 1, column: 1 })
         editorInstance?.focus()
