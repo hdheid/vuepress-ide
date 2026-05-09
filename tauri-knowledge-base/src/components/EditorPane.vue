@@ -62,18 +62,8 @@
     }
   }
 
-  /**
-   * 防抖保存函数
-   * 需求 12.6: 使用防抖技术优化预览更新频率
-   * 
-   * 当用户快速输入时，避免频繁触发保存和预览更新
-   * 只在用户停止输入后的指定时间执行保存
-   */
-  const debouncedSave = debounce(async () => {
-    if (editorStore.isDirty && editorStore.hasFile) {
-      await editorStore.saveFile()
-    }
-  }, 300) // 300ms 防抖延迟
+  // 注意: 防抖保存功能已由 resetAutoSaveTimer 实现（需求 10.4, 12.6）
+  // resetAutoSaveTimer 根据用户配置的自动保存间隔进行防抖保存
 
   /**
    * 重置自动保存定时器
