@@ -16,9 +16,10 @@
       @click.stop="handleClick"
       @contextmenu.stop.prevent="handleContextMenu"
     >
-      <!-- 展开/折叠箭头（仅目录） -->
+      <!-- 展开/折叠箭头（仅目录，且目录有子项） -->
+      <!-- 懒加载场景下优先用 hasChildren 判断；若后端未提供，则通过 children 是否非空判断 -->
       <span
-        v-if="node.type === 'directory'"
+        v-if="node.type === 'directory' && hasAnyChildren"
         class="tree-node-arrow"
         :class="{ 'tree-node-arrow--expanded': isExpanded }"
         @click.stop="handleToggle"
@@ -37,7 +38,7 @@
           <polyline points="9 18 15 12 9 6" />
         </svg>
       </span>
-      <!-- 文件节点的占位符，保持对齐 -->
+      <!-- 文件节点或空目录的占位符，保持对齐 -->
       <span v-else class="tree-node-arrow-placeholder" />
 
       <!-- 文件/文件夹图标 -->
@@ -122,8 +123,31 @@
     </div>
 
     <!-- 子节点（仅展开的目录） -->
-    <div v-if="node.type === 'directory' && isExpanded && node.children?.length" role="group">
+    <!-- 懒加载提示：目录已展开但 children 尚未加载（为 undefined）时显示加载中 -->
+    <div
+      v-if="node.type === 'directory' && isExpanded"
+      role="group"
+    >
+      <!-- 子节点尚未加载（懒加载） -->
+      <div
+        v-if="node.children === undefined"
+        class="tree-node-loading"
+        :style="{ paddingLeft: (depth + 1) * 16 + 8 + 'px' }"
+      >
+        <span class="tree-node-loading-spinner" aria-hidden="true"></span>
+        <span>加载中...</span>
+      </div>
+      <!-- 已加载但为空的目录 -->
+      <div
+        v-else-if="node.children.length === 0"
+        class="tree-node-empty"
+        :style="{ paddingLeft: (depth + 1) * 16 + 8 + 'px' }"
+      >
+        空目录
+      </div>
+      <!-- 已加载的子节点 -->
       <FileTreeNode
+        v-else
         v-for="child in node.children"
         :key="child.key"
         :node="child"
@@ -176,6 +200,21 @@
 
   /** 当前目录是否展开 */
   const isExpanded = computed(() => props.expandedKeys.has(props.node.key))
+
+  /**
+   * 目录是否包含子项
+   *
+   * 优先级：
+   * 1. 如果后端提供了 hasChildren 字段（懒加载场景），使用它
+   * 2. 否则回退到检查 children 数组是否非空（完全加载场景）
+   *
+   * 这样保证无论是懒加载还是完全加载的节点，都能正确显示展开箭头
+   */
+  const hasAnyChildren = computed(() => {
+    if (props.node.type !== 'directory') return false
+    if (typeof props.node.hasChildren === 'boolean') return props.node.hasChildren
+    return !!(props.node.children && props.node.children.length > 0)
+  })
 
   /** 是否为 Markdown 文件 */
   const isMarkdown = computed(() => {
@@ -383,5 +422,48 @@
 
   .tree-node-label--git-conflict {
     color: #e55050;
+  }
+
+  /* ============================================================
+   * 懒加载状态样式
+   * ============================================================ */
+
+  /* 子节点加载中提示 */
+  .tree-node-loading {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px;
+    font-size: 12px;
+    color: var(--text-muted, #888);
+    font-style: italic;
+    min-height: 22px;
+  }
+
+  /* 旋转加载指示器 */
+  .tree-node-loading-spinner {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border: 1.5px solid var(--text-muted, #888);
+    border-top-color: transparent;
+    border-radius: 50%;
+    animation: tree-spinner 0.8s linear infinite;
+  }
+
+  @keyframes tree-spinner {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  /* 空目录提示 */
+  .tree-node-empty {
+    padding: 4px 8px;
+    font-size: 12px;
+    color: var(--text-muted, #888);
+    font-style: italic;
+    opacity: 0.7;
+    min-height: 22px;
   }
 </style>

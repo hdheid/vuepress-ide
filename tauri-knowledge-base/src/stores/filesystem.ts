@@ -39,6 +39,11 @@ export const useFileSystemStore = defineStore('filesystem', () => {
   const selectedNodePath = ref<string | null>(null)
   /** 展开的节点路径集合 */
   const expandedKeys = ref<Set<string>>(new Set())
+  /**
+   * 正在懒加载的目录路径集合
+   * 用于防止重复发起加载请求，并让 UI 显示加载中状态
+   */
+  const loadingDirs = ref<Set<string>>(new Set())
 
   /** 文件变化事件监听取消函数（内部管理） */
   let fileChangeUnlisten: UnlistenFn | null = null
@@ -80,11 +85,28 @@ export const useFileSystemStore = defineStore('filesystem', () => {
 
   /**
    * 刷新当前文件树
-   * 重新加载当前根目录的文件树数据
+   *
+   * 重新加载根目录，并保留已展开目录的懒加载子节点状态：
+   * - 已展开的目录在新树中仍保持展开并重新加载其子节点
+   * - 未展开的目录保持懒加载占位（children = undefined）
+   *
+   * 此优化避免了文件变化时一次性全量加载整棵树（需求 12.5）
    */
   const refreshTree = async () => {
-    if (rootPath.value) {
-      await loadTree(rootPath.value)
+    if (!rootPath.value) return
+    // 先记录当前展开状态
+    const prevExpanded = new Set(expandedKeys.value)
+    // 重新加载根目录（触发后端懒加载判定）
+    await loadTree(rootPath.value)
+    // 为之前已展开的目录重新按需加载子节点
+    // 仅加载确实存在于新树中的节点（可能已被外部删除）
+    for (const key of prevExpanded) {
+      if (findNode(treeData.value, key)) {
+        await ensureChildrenLoaded(key)
+      } else {
+        // 节点已不存在，移除展开状态
+        expandedKeys.value.delete(key)
+      }
     }
   }
 
@@ -100,13 +122,17 @@ export const useFileSystemStore = defineStore('filesystem', () => {
   /**
    * 切换节点展开/折叠状态
    *
+   * 当展开一个未加载子节点的目录时，会自动触发懒加载（需求 12.5）
+   *
    * @param key - 节点的 key（路径）
    */
-  const toggleExpanded = (key: string) => {
+  const toggleExpanded = async (key: string) => {
     if (expandedKeys.value.has(key)) {
       expandedKeys.value.delete(key)
     } else {
       expandedKeys.value.add(key)
+      // 懒加载：展开目录时按需加载其子节点
+      await ensureChildrenLoaded(key)
     }
   }
 
@@ -115,8 +141,63 @@ export const useFileSystemStore = defineStore('filesystem', () => {
    *
    * @param key - 节点的 key（路径）
    */
-  const expandNode = (key: string) => {
+  const expandNode = async (key: string) => {
     expandedKeys.value.add(key)
+    // 同样触发懒加载
+    await ensureChildrenLoaded(key)
+  }
+
+  /**
+   * 确保指定目录节点的子节点已加载
+   *
+   * 在树数据中查找节点，如果其 children 为 undefined（懒加载未加载），
+   * 则调用 getDirectoryChildren 按需加载并更新节点
+   *
+   * 需求 12.5: 文件树懒加载，避免一次性加载所有深层子目录
+   *
+   * @param key - 目录节点的 key（完整路径）
+   */
+  const ensureChildrenLoaded = async (key: string) => {
+    // 防止重复加载
+    if (loadingDirs.value.has(key)) return
+
+    // 在树中查找节点（深度优先搜索）
+    const node = findNode(treeData.value, key)
+    if (!node || node.type !== 'directory') return
+
+    // 如果 children 已经加载（数组），无需重复加载
+    // 懒加载未加载的节点 children 为 undefined
+    if (node.children !== undefined) return
+
+    loadingDirs.value.add(key)
+    try {
+      const children = await FileService.getDirectoryChildren(node.path)
+      // 直接修改节点的 children（Vue 响应式会检测到深层变化）
+      node.children = children
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '加载子目录失败'
+      error.value = msg
+      console.error('懒加载目录失败:', node.path, err)
+      // 失败时仍标记为已加载（空数组），避免反复重试
+      node.children = []
+    } finally {
+      loadingDirs.value.delete(key)
+    }
+  }
+
+  /**
+   * 在文件树中递归查找指定 key 的节点
+   * 用于懒加载时定位需要更新的节点
+   */
+  const findNode = (nodes: TreeNode[], key: string): TreeNode | null => {
+    for (const node of nodes) {
+      if (node.key === key) return node
+      if (node.children && node.children.length > 0) {
+        const found = findNode(node.children, key)
+        if (found) return found
+      }
+    }
+    return null
   }
 
   // ============================================================
@@ -326,6 +407,7 @@ export const useFileSystemStore = defineStore('filesystem', () => {
     error.value = null
     selectedNodePath.value = null
     expandedKeys.value.clear()
+    loadingDirs.value.clear()
   }
 
   return {
@@ -336,6 +418,7 @@ export const useFileSystemStore = defineStore('filesystem', () => {
     error,
     selectedNodePath,
     expandedKeys,
+    loadingDirs,
     // 计算属性
     hasTree,
     expandedKeysArray,
@@ -345,6 +428,7 @@ export const useFileSystemStore = defineStore('filesystem', () => {
     setSelectedNode,
     toggleExpanded,
     expandNode,
+    ensureChildrenLoaded,
     // 文件操作
     readFile,
     writeFile,

@@ -167,7 +167,7 @@
   /**
    * 处理节点点击
    * 文件节点 → 触发 selectFile 事件
-   * 目录节点 → 切换展开/折叠
+   * 目录节点 → 切换展开/折叠（会触发懒加载）
    */
   const handleNodeClick = (node: TreeNode) => {
     fileSystemStore.setSelectedNode(node.path)
@@ -175,14 +175,16 @@
     if (node.type === 'file') {
       emit('selectFile', node.path)
     } else {
-      // 目录节点：切换展开/折叠
-      fileSystemStore.toggleExpanded(node.key)
+      // 目录节点：切换展开/折叠（展开时会按需加载子节点）
+      // toggleExpanded 现为 async，这里 fire-and-forget 即可，加载状态由 UI 显示
+      void fileSystemStore.toggleExpanded(node.key)
     }
   }
 
   /** 处理目录展开/折叠切换 */
   const handleToggle = (node: TreeNode) => {
-    fileSystemStore.toggleExpanded(node.key)
+    // 同样 fire-and-forget
+    void fileSystemStore.toggleExpanded(node.key)
   }
 
   // ============================================================

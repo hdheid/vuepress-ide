@@ -24,7 +24,7 @@ use git2::{Repository, StatusOptions};
 pub struct TreeNode {
     /// 节点唯一标识（使用完整路径）
     pub key: String,
-    /// 显示名称（文件名或目录名）
+    /// 显示名称（文件名或目录名)
     pub label: String,
     /// 完整路径
     pub path: String,
@@ -32,13 +32,24 @@ pub struct TreeNode {
     #[serde(rename = "type")]
     pub node_type: String,
     /// 子节点列表（仅目录有子节点）
+    /// 懒加载模式下，未加载的目录 children 为 None
+    /// 已加载但为空的目录 children 为 Some(Vec::new())
     #[serde(skip_serializing_if = "Option::is_none")]
     pub children: Option<Vec<TreeNode>>,
     /// Git 状态：modified, untracked, staged, conflict, clean, ignored
     /// 目录节点会聚合子节点的状态（优先级：conflict > modified > staged > untracked）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub git_status: Option<String>,
+    /// 目录是否包含子项
+    /// 仅对目录节点有效，用于前端判断是否显示展开箭头
+    /// 此字段在懒加载场景下尤其重要：前端可以在未加载子节点时仍正确显示箭头
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub has_children: Option<bool>,
 }
+
+/// 懒加载性能阈值：根目录子项数量超过此值时，仅加载一层（不再递归）
+/// 这样可以保证 1000+ 文件的目录在 1 秒内加载完成（需求 12.5）
+const LAZY_LOAD_THRESHOLD: usize = 100;
 
 /// 文件变化事件的数据结构
 /// 通过 Tauri 事件 "file-changed" 发送到前端
@@ -219,12 +230,178 @@ pub async fn get_directory_tree(path: String) -> Result<Vec<TreeNode>, String> {
     }
     // 收集 Git 状态（如果不在 Git 仓库中则为 None）
     let git_statuses = collect_git_statuses(root);
-    build_tree(root, &git_statuses)
+
+    // 性能优化（需求 12.5）：
+    // 如果根目录子项数量较多（超过阈值），启用懒加载模式，
+    // 此时只读取根目录一层，避免递归扫描大量子目录导致加载缓慢。
+    // 前端展开目录时会调用 get_directory_children 按需加载。
+    let root_entry_count = count_dir_entries(root).unwrap_or(0);
+    let lazy_mode = root_entry_count > LAZY_LOAD_THRESHOLD;
+
+    if lazy_mode {
+        // 懒加载模式：仅加载根目录一层
+        build_tree_lazy(root, &git_statuses)
+    } else {
+        // 完全加载模式：保持原行为，递归加载所有子目录
+        build_tree(root, &git_statuses)
+    }
+}
+
+/// 获取指定目录的直接子节点（懒加载命令）
+///
+/// 此命令仅返回指定目录的一层子节点（不递归），专为文件树懒加载设计。
+/// 当用户展开某个目录节点时，前端调用此命令按需加载该目录的直接子节点。
+///
+/// # 参数
+/// - `path`: 要加载的目录的完整路径
+///
+/// # 返回
+/// 成功返回该目录的直接子节点列表，失败返回错误信息
+///
+/// # 需求
+/// - 12.5: File_Tree 在 1 秒内加载包含最多 1000 个文件的目录结构
+#[tauri::command]
+pub async fn get_directory_children(path: String) -> Result<Vec<TreeNode>, String> {
+    let dir = Path::new(&path);
+    if !dir.is_dir() {
+        return Err(format!("路径不是目录: {}", path));
+    }
+    // 收集 Git 状态（懒加载时仍需要为可见节点附加 Git 信息）
+    let git_statuses = collect_git_statuses(dir);
+    build_tree_lazy(dir, &git_statuses)
+}
+
+/// 统计目录的直接子项数量
+/// 用于判断是否启用懒加载模式
+/// 返回过滤后的子项数（跳过隐藏文件和 node_modules）
+fn count_dir_entries(dir: &Path) -> Result<usize, String> {
+    let entries = std::fs::read_dir(dir)
+        .map_err(|e| format!("读取目录失败 '{}': {}", dir.display(), e))?;
+    let mut count = 0;
+    for entry in entries.flatten() {
+        let file_name = entry.file_name().to_string_lossy().to_string();
+        if file_name.starts_with('.') || file_name == "node_modules" {
+            continue;
+        }
+        count += 1;
+    }
+    Ok(count)
+}
+
+/// 懒加载模式：仅构建指定目录的一层子节点
+///
+/// 对于子节点中的目录，仅标记 `has_children` 为是否包含子项，
+/// 但不递归加载其子节点。前端会在用户展开目录时调用
+/// `get_directory_children` 按需加载。
+///
+/// 目录节点的 Git 状态在懒加载模式下无法通过聚合子节点得到，
+/// 此时直接从 Git 状态表中尝试精确查找（如果未找到则为 None）。
+fn build_tree_lazy(
+    dir: &Path,
+    git_statuses: &Option<HashMap<String, String>>,
+) -> Result<Vec<TreeNode>, String> {
+    let mut nodes = Vec::new();
+
+    let entries = std::fs::read_dir(dir)
+        .map_err(|e| format!("读取目录失败 '{}': {}", dir.display(), e))?;
+
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("读取目录项失败: {}", e))?;
+        let path = entry.path();
+        let file_name = entry.file_name().to_string_lossy().to_string();
+
+        // 跳过隐藏文件和 node_modules（与完全加载模式保持一致）
+        if file_name.starts_with('.') || file_name == "node_modules" {
+            continue;
+        }
+
+        let path_str = path.to_string_lossy().to_string();
+
+        if path.is_dir() {
+            // 仅快速探测是否有子项，不递归构建
+            let has_children = has_visible_entries(&path);
+            // 懒加载模式下，目录的 Git 状态无法通过子节点聚合得到，
+            // 尝试从状态表中直接查找（Git 状态表的 key 通常是文件，目录可能不存在）
+            let git_status = git_statuses
+                .as_ref()
+                .and_then(|map| map.get(&path_str).cloned());
+            nodes.push(TreeNode {
+                key: path_str.clone(),
+                label: file_name,
+                path: path_str,
+                node_type: "directory".to_string(),
+                // 懒加载模式下 children 为 None，前端据此判断需要异步加载
+                children: None,
+                git_status,
+                has_children: Some(has_children),
+            });
+        } else {
+            let git_status = git_statuses
+                .as_ref()
+                .and_then(|map| map.get(&path_str).cloned());
+            nodes.push(TreeNode {
+                key: path_str.clone(),
+                label: file_name,
+                path: path_str,
+                node_type: "file".to_string(),
+                children: None,
+                git_status,
+                has_children: None,
+            });
+        }
+    }
+
+    sort_tree_nodes(&mut nodes);
+    Ok(nodes)
+}
+
+/// 快速检测目录中是否存在可见子项（非隐藏、非 node_modules）
+/// 用于懒加载场景下为目录节点设置 `has_children` 标志，
+/// 避免递归扫描整个子树
+fn has_visible_entries(dir: &Path) -> bool {
+    match std::fs::read_dir(dir) {
+        Ok(entries) => {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if !name.starts_with('.') && name != "node_modules" {
+                    return true;
+                }
+            }
+            false
+        }
+        // 读取失败（如权限不足）时保守返回 false
+        Err(_) => false,
+    }
+}
+
+/// 对树节点进行排序：目录在前，文件在后，同类型按名称（不区分大小写）排序
+fn sort_tree_nodes(nodes: &mut [TreeNode]) {
+    nodes.sort_by(|a, b| {
+        let a_is_dir = a.node_type == "directory";
+        let b_is_dir = b.node_type == "directory";
+        match (a_is_dir, b_is_dir) {
+            (true, false) => std::cmp::Ordering::Less,
+            (false, true) => std::cmp::Ordering::Greater,
+            _ => a.label.to_lowercase().cmp(&b.label.to_lowercase()),
+        }
+    });
 }
 
 /// 递归构建目录树（内部函数）
-/// 接收可选的 Git 状态映射，为每个节点附加 Git 状态信息
-fn build_tree(dir: &Path, git_statuses: &Option<HashMap<String, String>>) -> Result<Vec<TreeNode>, String> {
+///
+/// 接收可选的 Git 状态映射，为每个节点附加 Git 状态信息。
+/// 此函数用于完全加载模式，会递归扫描所有子目录。
+///
+/// 对于超大型目录（根目录子项 > LAZY_LOAD_THRESHOLD），
+/// 调用方应改用 `build_tree_lazy` 以获得懒加载性能优势。
+///
+/// # 参数
+/// - `dir`: 要读取的目录
+/// - `git_statuses`: Git 状态映射（可选）
+fn build_tree(
+    dir: &Path,
+    git_statuses: &Option<HashMap<String, String>>,
+) -> Result<Vec<TreeNode>, String> {
     let mut nodes = Vec::new();
 
     // 读取目录内容
@@ -248,6 +425,7 @@ fn build_tree(dir: &Path, git_statuses: &Option<HashMap<String, String>>) -> Res
             let children = build_tree(&path, git_statuses)?;
             // 聚合子节点的 Git 状态
             let git_status = aggregate_dir_git_status(&children);
+            let has_children_flag = !children.is_empty();
             nodes.push(TreeNode {
                 key: path_str.clone(),
                 label: file_name,
@@ -255,6 +433,7 @@ fn build_tree(dir: &Path, git_statuses: &Option<HashMap<String, String>>) -> Res
                 node_type: "directory".to_string(),
                 children: Some(children),
                 git_status,
+                has_children: Some(has_children_flag),
             });
         } else {
             // 从 Git 状态映射中查找文件状态
@@ -268,20 +447,12 @@ fn build_tree(dir: &Path, git_statuses: &Option<HashMap<String, String>>) -> Res
                 node_type: "file".to_string(),
                 children: None,
                 git_status,
+                has_children: None,
             });
         }
     }
 
-    // 排序：目录在前，文件在后，同类型按名称排序
-    nodes.sort_by(|a, b| {
-        let a_is_dir = a.node_type == "directory";
-        let b_is_dir = b.node_type == "directory";
-        match (a_is_dir, b_is_dir) {
-            (true, false) => std::cmp::Ordering::Less,
-            (false, true) => std::cmp::Ordering::Greater,
-            _ => a.label.to_lowercase().cmp(&b.label.to_lowercase()),
-        }
-    });
+    sort_tree_nodes(&mut nodes);
 
     Ok(nodes)
 }
@@ -659,6 +830,165 @@ mod tests {
     async fn test_get_directory_tree_invalid_path() {
         let result = get_directory_tree("/nonexistent/path".to_string()).await;
         assert!(result.is_err());
+    }
+
+    // ---- 懒加载测试（需求 12.5）----
+
+    /// 验证 get_directory_children 仅返回单层子节点，不递归
+    #[tokio::test]
+    async fn test_get_directory_children_single_level_only() {
+        let dir = create_temp_dir();
+        // 创建多层嵌套结构
+        fs::create_dir(dir.path().join("level1")).unwrap();
+        fs::create_dir(dir.path().join("level1").join("level2")).unwrap();
+        fs::write(dir.path().join("level1").join("level2").join("deep.md"), "").unwrap();
+        fs::write(dir.path().join("root.md"), "").unwrap();
+
+        let result = get_directory_children(dir.path().to_string_lossy().to_string()).await;
+        let nodes = result.unwrap();
+
+        // 应当返回两个直接子节点：目录 level1 和文件 root.md
+        assert_eq!(nodes.len(), 2);
+
+        // 验证目录节点的 children 为 None（懒加载未加载）
+        // 但 has_children 正确反映是否有子项
+        let level1 = nodes.iter().find(|n| n.label == "level1").unwrap();
+        assert_eq!(level1.node_type, "directory");
+        assert!(level1.children.is_none(), "懒加载时 children 必须为 None");
+        assert_eq!(level1.has_children, Some(true), "level1 应包含子项");
+
+        // 文件节点 has_children 为 None
+        let root_md = nodes.iter().find(|n| n.label == "root.md").unwrap();
+        assert_eq!(root_md.node_type, "file");
+        assert!(root_md.has_children.is_none());
+    }
+
+    /// 验证空目录的 has_children 为 false
+    #[tokio::test]
+    async fn test_get_directory_children_empty_dir_has_no_children() {
+        let dir = create_temp_dir();
+        fs::create_dir(dir.path().join("empty")).unwrap();
+
+        let result = get_directory_children(dir.path().to_string_lossy().to_string()).await;
+        let nodes = result.unwrap();
+
+        let empty = nodes.iter().find(|n| n.label == "empty").unwrap();
+        assert_eq!(empty.has_children, Some(false), "空目录 has_children 应为 false");
+    }
+
+    /// 验证懒加载命令对无效路径返回错误
+    #[tokio::test]
+    async fn test_get_directory_children_invalid_path() {
+        let result = get_directory_children("/nonexistent/path_12345".to_string()).await;
+        assert!(result.is_err());
+    }
+
+    /// 验证懒加载跳过隐藏文件和 node_modules
+    #[tokio::test]
+    async fn test_get_directory_children_skips_hidden() {
+        let dir = create_temp_dir();
+        fs::write(dir.path().join("visible.md"), "").unwrap();
+        fs::write(dir.path().join(".hidden"), "").unwrap();
+        fs::create_dir(dir.path().join("node_modules")).unwrap();
+        fs::create_dir(dir.path().join(".git")).unwrap();
+
+        let result = get_directory_children(dir.path().to_string_lossy().to_string()).await;
+        let nodes = result.unwrap();
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(nodes[0].label, "visible.md");
+    }
+
+    /// 性能测试：验证懒加载根目录（1000+ 文件）的性能
+    /// 需求 12.5: 加载包含最多 1000 个文件的目录结构应在 1 秒内完成
+    #[tokio::test]
+    async fn test_get_directory_tree_performance_large_dir() {
+        let dir = create_temp_dir();
+        // 创建 1000 个文件
+        for i in 0..1000 {
+            fs::write(dir.path().join(format!("file_{:04}.md", i)), "").unwrap();
+        }
+
+        let start = std::time::Instant::now();
+        let result = get_directory_tree(dir.path().to_string_lossy().to_string()).await;
+        let duration = start.elapsed();
+
+        assert!(result.is_ok(), "获取目录树应该成功");
+        let nodes = result.unwrap();
+        assert_eq!(nodes.len(), 1000, "应加载全部 1000 个文件");
+
+        // 需求 12.5: 1 秒内完成
+        assert!(
+            duration.as_secs() < 1,
+            "加载 1000 个文件应在 1 秒内完成，实际耗时: {:?}",
+            duration
+        );
+    }
+
+    /// 验证懒加载模式下深层嵌套目录不会被提前展开
+    /// 这是性能优化的核心：避免递归扫描深层目录
+    #[tokio::test]
+    async fn test_lazy_mode_avoids_deep_recursion() {
+        let dir = create_temp_dir();
+        // 创建 100+ 子项以触发懒加载阈值
+        for i in 0..LAZY_LOAD_THRESHOLD + 10 {
+            fs::create_dir(dir.path().join(format!("subdir_{:03}", i))).unwrap();
+            // 在每个子目录中创建深层嵌套文件（懒加载不应扫描这些）
+            let deep = dir
+                .path()
+                .join(format!("subdir_{:03}", i))
+                .join("nested");
+            fs::create_dir(&deep).unwrap();
+            fs::write(deep.join("deep.md"), "").unwrap();
+        }
+
+        let result = get_directory_tree(dir.path().to_string_lossy().to_string()).await;
+        let nodes = result.unwrap();
+
+        // 所有根级目录节点的 children 应当为 None（懒加载）
+        let dir_nodes: Vec<_> = nodes.iter().filter(|n| n.node_type == "directory").collect();
+        assert!(!dir_nodes.is_empty());
+        for n in &dir_nodes {
+            assert!(
+                n.children.is_none(),
+                "懒加载模式下目录 '{}' 的 children 应为 None",
+                n.label
+            );
+            assert_eq!(
+                n.has_children,
+                Some(true),
+                "目录 '{}' 应标记为有子项",
+                n.label
+            );
+        }
+    }
+
+    /// 验证小目录（低于阈值）使用完全加载模式
+    #[tokio::test]
+    async fn test_small_dir_uses_eager_loading() {
+        let dir = create_temp_dir();
+        // 创建少量目录（低于阈值），触发完全加载
+        fs::create_dir(dir.path().join("a")).unwrap();
+        fs::write(dir.path().join("a").join("file.md"), "").unwrap();
+
+        let result = get_directory_tree(dir.path().to_string_lossy().to_string()).await;
+        let nodes = result.unwrap();
+
+        let a = nodes.iter().find(|n| n.label == "a").unwrap();
+        // 完全加载模式下，子目录 children 应被填充
+        assert!(a.children.is_some(), "完全加载模式下 children 应被填充");
+        assert_eq!(a.children.as_ref().unwrap().len(), 1);
+    }
+
+    /// 验证 get_directory_children 对文件（非目录）返回错误
+    #[tokio::test]
+    async fn test_get_directory_children_on_file_errors() {
+        let dir = create_temp_dir();
+        let file_path = dir.path().join("not_a_dir.md");
+        fs::write(&file_path, "").unwrap();
+
+        let result = get_directory_children(file_path.to_string_lossy().to_string()).await;
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("不是目录"));
     }
 
     // ---- 文件创建测试 ----
@@ -1644,6 +1974,7 @@ mod tests {
                     node_type: node_type.clone(),
                     children,
                     git_status: None,
+                    has_children: None,
                 };
 
                 // 序列化为 JSON
@@ -1738,6 +2069,168 @@ mod tests {
                     after_delete.is_empty(),
                     "删除所有文件后目录应恢复为空"
                 );
+            }
+        }
+
+        // ===== 属性 5.9: 懒加载返回单层子节点完整性 =====
+        // 对于任意目录结构，get_directory_children 必须返回所有直接子项，
+        // 且子项中的目录 children 字段为 None（未加载）
+        proptest! {
+            /// **Validates: Requirements 12.5**
+            /// 属性 5.9: 懒加载返回单层子节点的完整性
+            ///
+            /// 验证 get_directory_children 总是：
+            /// 1. 返回所有可见的直接子项（文件和目录）
+            /// 2. 不递归扫描子目录（子目录的 children 为 None）
+            /// 3. 为目录节点正确标记 has_children
+            #[test]
+            fn prop_lazy_load_returns_all_direct_children(
+                file_names in unique_file_names_strategy(8),
+                dir_names in unique_dir_names_strategy(4),
+            ) {
+                let dir = create_temp_dir();
+                let dir_path = dir.path().to_string_lossy().to_string();
+
+                // 创建文件
+                for name in &file_names {
+                    fs::write(dir.path().join(name), "").unwrap();
+                }
+                // 创建目录（包含更深层的文件，验证懒加载不会递归）
+                for name in &dir_names {
+                    let d = dir.path().join(name);
+                    fs::create_dir(&d).unwrap();
+                    fs::write(d.join("nested.md"), "深层文件").unwrap();
+                }
+
+                let rt = tokio::runtime::Runtime::new().unwrap();
+                let nodes = rt.block_on(get_directory_children(dir_path)).unwrap();
+
+                // 期望的节点总数 = 文件数 + 目录数（过滤重名冲突）
+                let unique_names: HashSet<&String> =
+                    file_names.iter().chain(dir_names.iter()).collect();
+                prop_assert_eq!(
+                    nodes.len(),
+                    unique_names.len(),
+                    "懒加载应返回所有直接子项"
+                );
+
+                // 目录节点的 children 必须为 None（懒加载不递归）
+                for node in &nodes {
+                    if node.node_type == "directory" {
+                        prop_assert!(
+                            node.children.is_none(),
+                            "懒加载模式下目录 '{}' 的 children 应为 None",
+                            node.label
+                        );
+                        // 已知每个目录都包含 nested.md，所以 has_children 应为 true
+                        prop_assert_eq!(
+                            node.has_children,
+                            Some(true),
+                            "目录 '{}' 应标记为有子项",
+                            node.label
+                        );
+                    } else {
+                        // 文件节点没有 has_children
+                        prop_assert!(
+                            node.has_children.is_none(),
+                            "文件 '{}' 不应有 has_children 字段",
+                            node.label
+                        );
+                    }
+                }
+            }
+        }
+
+        // ===== 属性 5.10: 大目录触发懒加载模式 =====
+        // 当根目录子项数量超过阈值时，get_directory_tree 必须采用懒加载模式
+        proptest! {
+            /// **Validates: Requirements 12.5**
+            /// 属性 5.10: 超过阈值的根目录自动启用懒加载
+            ///
+            /// 验证 get_directory_tree 对大型目录（子项 > LAZY_LOAD_THRESHOLD）
+            /// 自动启用懒加载，即目录节点的 children 为 None，
+            /// 保障 1000+ 文件的加载性能
+            #[test]
+            fn prop_large_dir_triggers_lazy_mode(
+                extra_count in 5usize..20,
+            ) {
+                let dir = create_temp_dir();
+                let dir_path = dir.path().to_string_lossy().to_string();
+
+                // 创建数量超过阈值的目录
+                let total = LAZY_LOAD_THRESHOLD + extra_count;
+                for i in 0..total {
+                    let d = dir.path().join(format!("sub_{:04}", i));
+                    fs::create_dir(&d).unwrap();
+                    // 每个子目录包含一个文件，确保 has_children 为 true
+                    fs::write(d.join("item.md"), "").unwrap();
+                }
+
+                let rt = tokio::runtime::Runtime::new().unwrap();
+                let nodes = rt.block_on(get_directory_tree(dir_path)).unwrap();
+
+                prop_assert_eq!(nodes.len(), total);
+
+                // 所有目录节点应为懒加载状态（children 为 None）
+                for node in &nodes {
+                    prop_assert_eq!(&node.node_type, "directory");
+                    prop_assert!(
+                        node.children.is_none(),
+                        "超过阈值时目录 '{}' 应为懒加载状态",
+                        node.label
+                    );
+                    prop_assert_eq!(
+                        node.has_children,
+                        Some(true),
+                        "目录 '{}' 应标记为有子项",
+                        node.label
+                    );
+                }
+            }
+        }
+
+        // ===== 属性 5.11: 懒加载与完全加载的节点身份一致性 =====
+        // 对于同一目录，懒加载的直接子项应与完全加载的顶层节点在 key/label/type 上一致
+        proptest! {
+            /// **Validates: Requirements 12.5**
+            /// 属性 5.11: 懒加载与完全加载在顶层节点上保持一致
+            ///
+            /// 验证 get_directory_children 和 get_directory_tree 返回的
+            /// 顶层节点（key、label、type）一致，保证前端无缝切换加载模式
+            #[test]
+            fn prop_lazy_and_eager_top_level_consistency(
+                file_names in unique_file_names_strategy(5),
+                dir_names in unique_dir_names_strategy(3),
+            ) {
+                let dir = create_temp_dir();
+                let dir_path = dir.path().to_string_lossy().to_string();
+
+                for name in &file_names {
+                    fs::write(dir.path().join(name), "").unwrap();
+                }
+                for name in &dir_names {
+                    fs::create_dir(dir.path().join(name)).unwrap();
+                }
+
+                let rt = tokio::runtime::Runtime::new().unwrap();
+
+                // 完全加载（小目录）
+                let eager_nodes = rt.block_on(get_directory_tree(dir_path.clone())).unwrap();
+                // 懒加载（直接子项）
+                let lazy_nodes = rt.block_on(get_directory_children(dir_path)).unwrap();
+
+                prop_assert_eq!(
+                    eager_nodes.len(),
+                    lazy_nodes.len(),
+                    "两种模式下顶层节点数应相等"
+                );
+
+                // 比较每个节点的 key/label/type
+                for (e, l) in eager_nodes.iter().zip(lazy_nodes.iter()) {
+                    prop_assert_eq!(&e.key, &l.key, "key 应一致");
+                    prop_assert_eq!(&e.label, &l.label, "label 应一致");
+                    prop_assert_eq!(&e.node_type, &l.node_type, "node_type 应一致");
+                }
             }
         }
     }

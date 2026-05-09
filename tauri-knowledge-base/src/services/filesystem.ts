@@ -31,10 +31,20 @@ export interface TreeNode {
   path: string
   /** 节点类型：file 或 directory */
   type: 'file' | 'directory'
-  /** 子节点列表（仅目录有） */
+  /**
+   * 子节点列表（仅目录有）
+   * - undefined：懒加载模式下尚未加载的目录
+   * - []：已加载但为空的目录
+   * - [...]：已加载的子节点
+   */
   children?: TreeNode[]
   /** Git 状态：modified, untracked, staged, conflict, clean, ignored */
   gitStatus?: string
+  /**
+   * 目录是否包含子项
+   * 仅目录节点有值，用于在 children 未加载时决定是否显示展开箭头
+   */
+  hasChildren?: boolean
 }
 
 /**
@@ -100,6 +110,11 @@ export class FileService {
    * 自动排序：目录在前，文件在后
    * 自动跳过隐藏文件和 node_modules
    *
+   * 性能优化（需求 12.5）：
+   * 当根目录子项数量超过阈值时，后端自动启用懒加载模式，
+   * 此时目录节点的 children 为 undefined，前端应在展开时
+   * 调用 getDirectoryChildren 按需加载
+   *
    * @param path - 目录的完整路径
    * @returns 树节点列表
    * @throws 如果路径不是目录或读取失败，抛出错误信息
@@ -110,6 +125,27 @@ export class FileService {
       return tree
     } catch (error) {
       throw new Error(`获取目录树失败: ${error}`)
+    }
+  }
+
+  /**
+   * 获取指定目录的直接子节点（懒加载专用）
+   *
+   * 仅返回目标目录的一层子节点，不递归扫描子目录
+   * 用于文件树展开目录时按需加载
+   *
+   * 需求 12.5: 优化大目录处理，保障 1 秒内加载 1000+ 文件
+   *
+   * @param path - 目录的完整路径
+   * @returns 该目录的直接子节点列表
+   * @throws 如果路径不是目录或读取失败，抛出错误信息
+   */
+  static async getDirectoryChildren(path: string): Promise<TreeNode[]> {
+    try {
+      const children = await invoke<TreeNode[]>('get_directory_children', { path })
+      return children
+    } catch (error) {
+      throw new Error(`加载目录子节点失败: ${error}`)
     }
   }
 

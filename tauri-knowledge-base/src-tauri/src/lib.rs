@@ -34,7 +34,7 @@ use environment::{check_nodejs, get_nodejs_version, check_package_manager};
 use config::{load_app_config, save_app_config, validate_app_config, reset_app_config};
 use vuepress_config::{parse_vuepress_config, get_plume_config_items, update_markdown_config};
 use filesystem::{
-    read_file, write_file, get_directory_tree,
+    read_file, write_file, get_directory_tree, get_directory_children,
     create_file, create_directory, rename_path, delete_path,
     watch_directory, unwatch_directory, FileWatcherManager,
 };
@@ -87,6 +87,7 @@ pub fn run() {
             read_file,
             write_file,
             get_directory_tree,
+            get_directory_children,
             create_file,
             create_directory,
             rename_path,
